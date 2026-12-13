@@ -147,20 +147,37 @@ jobs:
       - name: Install frontend deps
         run: pnpm install --frozen-lockfile
 
+      - name: Check signing secrets
+        id: signing-secrets
+        shell: bash
+        env:
+          TAURI_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -n "$TAURI_KEY" ]; then
+            echo "tauri=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tauri=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Prepare Tauri signing key
-        if: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        if: steps.signing-secrets.outputs.tauri == 'true'
         uses: ./.github/actions/prepare-tauri-signing-key
         with:
           private-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Write updater config override when signing key is set
-        if: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        if: steps.signing-secrets.outputs.tauri == 'true'
         shell: bash
         run: |
-          cfg="$RUNNER_TEMP/tauri-updater.json"
-          printf '%s\n' '{"bundle":{"createUpdaterArtifacts":true}}' > "$cfg"
-          echo "TAURI_UPDATER_CONFIG_PATH=$cfg" >> "$GITHUB_ENV"
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const cfg = path.resolve(process.env.RUNNER_TEMP || ".", "tauri-updater-override.json");
+            fs.writeFileSync(cfg, JSON.stringify({ bundle: { createUpdaterArtifacts: true } }) + "\n");
+            fs.appendFileSync(process.env.GITHUB_ENV, "TAURI_UPDATER_CONFIG_PATH=" + cfg + "\n");
+            console.log("Wrote updater config override:", cfg);
+          '
 
       - name: Build Tauri App (Windows)
         if: runner.os == 'Windows'
@@ -431,23 +448,46 @@ jobs:
       - name: Install frontend deps
         run: pnpm install --frozen-lockfile
 
+      - name: Check signing secrets
+        id: signing-secrets
+        shell: bash
+        env:
+          TAURI_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE }}
+        run: |
+          if [ -n "$TAURI_KEY" ]; then
+            echo "tauri=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tauri=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$APPLE_CERT" ]; then
+            echo "apple=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "apple=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Prepare Tauri signing key
-        if: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        if: steps.signing-secrets.outputs.tauri == 'true'
         uses: ./.github/actions/prepare-tauri-signing-key
         with:
           private-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Write updater config override when signing key is set
-        if: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        if: steps.signing-secrets.outputs.tauri == 'true'
         shell: bash
         run: |
-          cfg="$RUNNER_TEMP/tauri-updater.json"
-          printf '%s\n' '{"bundle":{"createUpdaterArtifacts":true}}' > "$cfg"
-          echo "TAURI_UPDATER_CONFIG_PATH=$cfg" >> "$GITHUB_ENV"
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const cfg = path.resolve(process.env.RUNNER_TEMP || ".", "tauri-updater-override.json");
+            fs.writeFileSync(cfg, JSON.stringify({ bundle: { createUpdaterArtifacts: true } }) + "\n");
+            fs.appendFileSync(process.env.GITHUB_ENV, "TAURI_UPDATER_CONFIG_PATH=" + cfg + "\n");
+            console.log("Wrote updater config override:", cfg);
+          '
 
       - name: Import Apple signing certificate
-        if: ${{ secrets.APPLE_CERTIFICATE != '' }}
+        if: steps.signing-secrets.outputs.apple == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -501,7 +541,7 @@ jobs:
           lipo -info "$out/jimu-now"
 
       - name: Bundle, sign and notarize (macOS with Apple certificate)
-        if: ${{ secrets.APPLE_CERTIFICATE != '' }}
+        if: steps.signing-secrets.outputs.apple == 'true'
         shell: bash
         timeout-minutes: 45
         env:
@@ -540,7 +580,7 @@ jobs:
           done
 
       - name: Bundle macOS (unsigned / ad-hoc fallback)
-        if: ${{ secrets.APPLE_CERTIFICATE == '' }}
+        if: steps.signing-secrets.outputs.apple != 'true'
         shell: bash
         timeout-minutes: 30
         run: |
@@ -589,19 +629,32 @@ jobs:
             }
             stapler_retry staple "$APP_PATH"
             echo "✅ .app stapled"
+
+            if [ -n "$TAR_GZ" ]; then
+              NEW_TAR_GZ="JiMu_Now-${VERSION}-macOS.tar.gz"
+              cp "$TAR_GZ" "release-assets/$NEW_TAR_GZ"
+              if [ -f "$TAR_GZ.sig" ]; then
+                cp "$TAR_GZ.sig" "release-assets/$NEW_TAR_GZ.sig"
+              fi
+              echo "macOS updater artifact copied: $NEW_TAR_GZ"
+            fi
           else
             # Ad-hoc signature so Apple Silicon accepts the universal bundle locally
             codesign --force --deep --sign - "$APP_PATH"
             echo "✅ .app ad-hoc signed"
-          fi
 
-          if [ -n "$TAR_GZ" ]; then
-            NEW_TAR_GZ="JiMu_Now-${VERSION}-macOS.tar.gz"
-            cp "$TAR_GZ" "release-assets/$NEW_TAR_GZ"
-            if [ -f "$TAR_GZ.sig" ]; then
-              cp "$TAR_GZ.sig" "release-assets/$NEW_TAR_GZ.sig"
+            if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+              NEW_TAR_GZ="JiMu_Now-${VERSION}-macOS.tar.gz"
+              COPYFILE_DISABLE=1 tar -czf "release-assets/$NEW_TAR_GZ" -C "$(dirname "$APP_PATH")" "$(basename "$APP_PATH")"
+              TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" \
+                pnpm tauri signer sign -p "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" \
+                --app-version "${VERSION#v}" "release-assets/$NEW_TAR_GZ" < /dev/null
+              if [ ! -f "release-assets/$NEW_TAR_GZ.sig" ]; then
+                echo "❌ Failed to sign ad-hoc macOS updater archive: release-assets/$NEW_TAR_GZ.sig" >&2
+                exit 1
+              fi
+              echo "✅ macOS ad-hoc updater artifact signed: $NEW_TAR_GZ"
             fi
-            echo "macOS updater artifact copied: $NEW_TAR_GZ"
           fi
 
           NEW_ZIP="JiMu_Now-${VERSION}-macOS.zip"
@@ -644,7 +697,7 @@ jobs:
           echo "✅ DMG created: $NEW_DMG"
 
       - name: Notarize macOS DMG
-        if: ${{ secrets.APPLE_CERTIFICATE != '' }}
+        if: steps.signing-secrets.outputs.apple == 'true'
         shell: bash
         timeout-minutes: 30
         env:
@@ -692,7 +745,7 @@ jobs:
           done
 
       - name: Verify macOS code signing and notarization
-        if: ${{ secrets.APPLE_CERTIFICATE != '' }}
+        if: steps.signing-secrets.outputs.apple == 'true'
         shell: bash
         run: |
           set -euo pipefail
