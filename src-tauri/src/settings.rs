@@ -24,6 +24,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_false() -> bool {
+    false
+}
+
 /// Qoder CLI 的版本：国际版（`~/.qoder`、`qodercli`）或国内版（`~/.qoder-cn`、`qoderclicn`）。
 /// 两个版本的数据、账号和 MCP / Skills 目录互相独立，CC Switch 只管设备上选中的那一个。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -49,106 +53,85 @@ pub enum WorkBuddyEdition {
     Cn,
 }
 
-/// 主页面显示的应用配置。缺省值与前端 `DEFAULT_VISIBLE_APPS` 一致（全部显示），
-/// 否则应用页开关显示为开、托盘却不列这个应用
+/// 主页面显示的应用配置（JiMu_Now 仅保留 Codex）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisibleApps {
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub claude: bool,
     #[serde(
         rename = "claude-desktop",
         alias = "claudeDesktop",
         alias = "claude_desktop",
-        default = "default_true"
+        default = "default_false"
     )]
     pub claude_desktop: bool,
     #[serde(default = "default_true")]
     pub codex: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub gemini: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub grokbuild: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub opencode: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub openclaw: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub hermes: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub pi: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub omp: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub mcode: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub kimi: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub dsh: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub agy: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub copilot: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub workbuddy: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub codebuddy: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub zcode: bool,
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub qoder: bool,
 }
 
 impl Default for VisibleApps {
     fn default() -> Self {
         Self {
-            claude: true,
-            claude_desktop: true,
+            claude: false,
+            claude_desktop: false,
             codex: true,
-            gemini: true,
-            grokbuild: true,
-            opencode: true,
-            openclaw: true,
-            hermes: true,
-            pi: true,
-            mcode: true,
-            kimi: true,
-            dsh: true,
-            agy: true,
-            omp: true,
-            copilot: true,
-            workbuddy: true,
-            codebuddy: true,
-            zcode: true,
-            qoder: true,
+            gemini: false,
+            grokbuild: false,
+            opencode: false,
+            openclaw: false,
+            hermes: false,
+            pi: false,
+            mcode: false,
+            kimi: false,
+            dsh: false,
+            agy: false,
+            omp: false,
+            copilot: false,
+            workbuddy: false,
+            codebuddy: false,
+            zcode: false,
+            qoder: false,
         }
     }
 }
 
 impl VisibleApps {
-    /// Check if the specified app is visible
+    /// Check if the specified app is visible (JiMu_Now exposes Codex only)
     pub fn is_visible(&self, app: &AppType) -> bool {
-        match app {
-            AppType::Claude => self.claude,
-            AppType::ClaudeDesktop => self.claude_desktop,
-            AppType::Codex => self.codex,
-            AppType::Gemini => self.gemini,
-            AppType::GrokBuild => self.grokbuild,
-            AppType::OpenCode => self.opencode,
-            AppType::OpenClaw => self.openclaw,
-            AppType::Hermes => self.hermes,
-            AppType::Pi => self.pi,
-            AppType::Mcode => self.mcode,
-            AppType::Kimi => self.kimi,
-            AppType::Dsh => self.dsh,
-            AppType::Agy => self.agy,
-            AppType::Omp => self.omp,
-            AppType::Copilot => self.copilot,
-            AppType::WorkBuddy => self.workbuddy,
-            AppType::Codebuddy => self.codebuddy,
-            AppType::ZCode => self.zcode,
-            AppType::Qoder => self.qoder,
-        }
+        matches!(app, AppType::Codex)
     }
 }
 
@@ -2036,43 +2019,13 @@ mod tests {
     }
 
     #[test]
-    fn visible_apps_old_settings_default_claude_desktop_visible() {
-        let visible: VisibleApps = serde_json::from_value(serde_json::json!({
-            "claude": true,
-            "codex": true,
-            "gemini": true,
-            "opencode": true,
-            "openclaw": true,
-            "hermes": true
-        }))
-        .expect("visible apps");
-
-        assert!(visible.is_visible(&AppType::ClaudeDesktop));
-    }
-
-    #[test]
-    fn visible_apps_defaults_show_every_app_like_the_frontend() {
-        // 前端 `DEFAULT_VISIBLE_APPS` 全部为 true；没保存过 / 旧设置缺字段时托盘要跟应用页开关一致
+    fn visible_apps_defaults_show_codex_only_jimu() {
         let missing: VisibleApps =
             serde_json::from_value(serde_json::json!({})).expect("visible apps");
         assert_eq!(missing, VisibleApps::default());
-        assert!(AppType::all().all(|app| missing.is_visible(&app)));
-    }
-
-    #[test]
-    fn visible_apps_accepts_claude_desktop_aliases() {
-        let visible: VisibleApps = serde_json::from_value(serde_json::json!({
-            "claude": true,
-            "claudeDesktop": false,
-            "codex": true,
-            "gemini": true,
-            "opencode": true,
-            "openclaw": true,
-            "hermes": true
-        }))
-        .expect("visible apps");
-
-        assert!(!visible.is_visible(&AppType::ClaudeDesktop));
+        assert!(missing.is_visible(&AppType::Codex));
+        assert!(!missing.is_visible(&AppType::Claude));
+        assert!(!missing.is_visible(&AppType::ClaudeDesktop));
     }
 
     #[test]

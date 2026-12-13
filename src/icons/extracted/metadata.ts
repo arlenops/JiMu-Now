@@ -2,6 +2,14 @@
 import { IconMetadata } from "@/types/icon";
 
 export const iconMetadata: Record<string, IconMetadata> = {
+  jimu: {
+    name: "jimu",
+    displayName: "JiMu-API",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["jimu", "jimu-api", "jimu88", "jimu_now"],
+    defaultColor: "currentColor",
+  },
   tokenplus: {
     name: "tokenplus",
     displayName: "TokenPlus",

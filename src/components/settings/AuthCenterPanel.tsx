@@ -1,22 +1,12 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { CopilotAuthSection } from "@/components/providers/forms/CopilotAuthSection";
 import { CodexOAuthSection } from "@/components/providers/forms/CodexOAuthSection";
-import { XaiOAuthSection } from "@/components/providers/forms/XaiOAuthSection";
-import { AgyOAuthSection } from "@/components/providers/forms/AgyOAuthSection";
-import { ClaudeOfficialSection } from "@/components/providers/forms/ClaudeOfficialSection";
-import { CodebuddyAccountSection } from "@/components/providers/forms/CodebuddyAccountSection";
-import { KimiAccountLogin } from "@/components/providers/KimiAccountLogin";
-import { DshAccountLogin } from "@/components/providers/DshAccount";
-import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
-import { QoderAuthSection } from "@/components/providers/QoderAuthSection";
-import { canSwitchAgyAccount } from "@/lib/authBinding";
 import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
 import type { AuthCenterTarget } from "@/lib/api";
 import { ToggleCard } from "@/components/settings/auth/ToggleCard";
 import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
 import type { AppId } from "@/lib/api/types";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { CODEX_ONLY_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { useSettingsQuery } from "@/lib/query";
 
 interface AuthCenterPanelProps {
@@ -79,75 +69,27 @@ interface AuthCard {
   available?: () => boolean;
 }
 
-/** 没拖过侧栏顺序时按这张表的顺序排；排在同一位置的卡片之间也按它排 */
+/** JiMu_Now 仅保留 ChatGPT / Codex OAuth 账号分组 */
 const AUTH_CARDS: readonly AuthCard[] = [
   {
-    target: "claude_official",
-    apps: ["claude"],
-    render: (helpSide) => <ClaudeOfficialSection helpSide={helpSide} />,
-  },
-  {
-    target: "github_copilot",
-    apps: ["copilot", "claude", "claude-desktop", "codex"],
-    render: (helpSide) => <CopilotAuthSection helpSide={helpSide} />,
-  },
-  {
     target: "codex_oauth",
-    apps: ["codex", "claude", "claude-desktop"],
+    apps: ["codex"],
     render: (helpSide) => (
       <CodexOAuthSection showAccountQuota helpSide={helpSide} />
     ),
   },
-  {
-    target: "xai_oauth",
-    apps: ["grokbuild", "claude", "claude-desktop", "codex"],
-    render: (helpSide) => <XaiOAuthSection mode="manage" helpSide={helpSide} />,
-  },
-  {
-    target: "kimi_oauth",
-    apps: ["kimi"],
-    render: (helpSide) => <KimiAccountLogin helpSide={helpSide} />,
-  },
-  {
-    target: "dsh_account",
-    apps: ["dsh"],
-    render: (helpSide) => <DshAccountLogin helpSide={helpSide} />,
-  },
-  {
-    target: "agy_oauth",
-    apps: ["agy"],
-    render: (helpSide) => <AgyOAuthSection helpSide={helpSide} />,
-    available: canSwitchAgyAccount,
-  },
-  {
-    target: "workbuddy_account",
-    apps: ["workbuddy"],
-    render: (helpSide) => <WorkBuddyAccountSection helpSide={helpSide} />,
-  },
-  {
-    target: "codebuddy_oauth",
-    apps: ["codebuddy"],
-    render: (helpSide) => <CodebuddyAccountSection helpSide={helpSide} />,
-  },
-  {
-    target: "qoder_oauth",
-    apps: ["qoder"],
-    render: () => <QoderAuthSection />,
-  },
 ];
 
 /**
- * 跟侧栏走：按「应用」页拖出来的顺序排，对应的应用全部隐藏的卡片不显示。
- * 要定位的那张（供应商表单里点「管理账号」进来）总是显示，免得跳过去扑空。
+ * 跟侧栏走：仅显示 Codex 相关的授权卡片。
  */
 function useOrderedAuthCards(
   pinned: AuthCenterTarget | null | undefined,
 ): AuthCard[] {
   const { data: settings } = useSettingsQuery();
   const appOrder = settings?.appOrder;
-  const visibleApps = settings?.visibleApps;
   return useMemo(() => {
-    const visible = { ...DEFAULT_VISIBLE_APPS, ...visibleApps };
+    const visible = CODEX_ONLY_VISIBLE_APPS;
     const rank = new Map(orderAppIds(appOrder).map((app, i) => [app, i]));
     const position = (apps: readonly AppId[]) =>
       Math.min(...apps.map((app) => rank.get(app) ?? Infinity));
@@ -164,7 +106,7 @@ function useOrderedAuthCards(
     })
       .sort((a, b) => a.position - b.position)
       .map(({ card }) => card);
-  }, [appOrder, visibleApps, pinned]);
+  }, [appOrder, pinned]);
 }
 
 /**

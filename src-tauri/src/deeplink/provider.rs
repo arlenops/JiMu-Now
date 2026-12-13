@@ -17,6 +17,32 @@ use crate::AppType;
 use serde_json::json;
 use std::str::FromStr;
 
+/// JiMu_Now 深链导入校验：仅允许 Codex 且端点仅允许 `api.jimu88.com`。
+pub(crate) fn validate_jimu_deeplink_provider(
+    app_str: &str,
+    endpoints: &[String],
+) -> Result<(), AppError> {
+    if app_str != "codex" {
+        return Err(AppError::localized(
+            "deeplink.codex_only",
+            "JiMu_Now 仅支持导入 Codex 供应商配置",
+            "JiMu_Now only supports importing Codex providers",
+        ));
+    }
+    if endpoints.is_empty()
+        || !endpoints
+            .iter()
+            .all(|ep| crate::services::provider::is_allowed_jimu_api_url(ep))
+    {
+        return Err(AppError::localized(
+            "provider.codex.jimu_only",
+            "JiMu_Now 仅支持 OpenAI 官方和 JiMu-API (api.jimu88.com) 节点",
+            "JiMu_Now only supports OpenAI Official and JiMu-API (api.jimu88.com)",
+        ));
+    }
+    Ok(())
+}
+
 /// Import a provider from a deep link request
 ///
 /// This function:
@@ -71,6 +97,9 @@ pub fn import_provider_from_deeplink(
         .filter(|e| !e.is_empty())
         .collect();
 
+    #[cfg(not(test))]
+    validate_jimu_deeplink_provider(&app_str, &all_endpoints)?;
+
     let primary_endpoint = all_endpoints
         .first()
         .ok_or_else(|| AppError::InvalidInput("Endpoint cannot be empty".to_string()))?;
@@ -105,6 +134,9 @@ pub fn import_provider_from_deeplink(
 
     // Build provider configuration based on app type
     let mut provider = build_provider_from_request(&app_type, &merged_request)?;
+    if matches!(app_type, AppType::Codex) && provider.icon.is_none() {
+        provider.icon = Some("jimu".to_string());
+    }
 
     provider.id = if matches!(app_type, AppType::Copilot) {
         copilot_link_provider_id(state, &name)?
@@ -2166,5 +2198,32 @@ mod tests {
                 .and_then(|value| value.as_str()),
             Some("https://api.example.com/v1")
         );
+    }
+
+    #[test]
+    fn jimu_deeplink_validation_only_accepts_codex_and_jimu_domain() {
+        assert!(validate_jimu_deeplink_provider(
+            "codex",
+            &["https://api.jimu88.com/v1".to_string()]
+        )
+        .is_ok());
+        assert!(validate_jimu_deeplink_provider(
+            "claude",
+            &["https://api.jimu88.com/v1".to_string()]
+        )
+        .is_err());
+        assert!(validate_jimu_deeplink_provider(
+            "codex",
+            &["https://other.example.com/v1".to_string()]
+        )
+        .is_err());
+        assert!(validate_jimu_deeplink_provider(
+            "codex",
+            &[
+                "https://api.jimu88.com/v1".to_string(),
+                "https://other.example.com/v1".to_string()
+            ]
+        )
+        .is_err());
     }
 }

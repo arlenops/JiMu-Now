@@ -58,6 +58,23 @@ import {
   codexProviderPresets,
   type CodexProviderPreset,
 } from "@/config/codexProviderPresets";
+
+const ALLOWED_JIMU_CODEX_PRESET_NAMES = new Set([
+  "OpenAI Official",
+  "JiMu-API",
+]);
+
+export function isAllowedJimuBaseUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return (
+      parsed.protocol === "https:" &&
+      parsed.hostname.toLowerCase() === "api.jimu88.com"
+    );
+  } catch {
+    return false;
+  }
+}
 import { agyPresetSettings } from "@/config/agyPresetModels";
 import {
   geminiProviderPresets,
@@ -1072,7 +1089,11 @@ function ProviderFormFull({
           id: `codex-${index}`,
           preset,
         }))
-        .filter((entry) => !(entry.preset as CodexProviderPreset).hidden);
+        .filter(
+          (entry) =>
+            !(entry.preset as CodexProviderPreset).hidden &&
+            ALLOWED_JIMU_CODEX_PRESET_NAMES.has(entry.preset.name),
+        );
     } else if (usesGeminiStyleForm(appId)) {
       return geminiProviderPresets.map<PresetEntry>((preset, index) => ({
         id: `gemini-${index}`,
@@ -1936,13 +1957,19 @@ function ProviderFormFull({
         }
       } else if (appId === "codex") {
         // 托管 OAuth 预设（Copilot/xAI）：端点由 adapter 硬定向、token 由代理注入，
-        // 两项都不需要用户填写
-        if (!isCopilotProvider && !isXaiOauthProvider && !codexBaseUrl.trim()) {
-          issues.push(
-            t("providerForm.endpointRequired", {
-              defaultValue: "非官方供应商请填写 API 端点",
-            }),
-          );
+        // 两项都不需要用户填写；非官方第三方仅允许 JiMu-API (api.jimu88.com)
+        if (!isCopilotProvider && !isXaiOauthProvider) {
+          if (!codexBaseUrl.trim()) {
+            issues.push(
+              t("providerForm.endpointRequired", {
+                defaultValue: "非官方供应商请填写 API 端点",
+              }),
+            );
+          } else if (!isAllowedJimuBaseUrl(codexBaseUrl)) {
+            issues.push(
+              "仅支持 JiMu-API 中转站地址 (https://api.jimu88.com/v1)",
+            );
+          }
         }
         if (!isCopilotProvider && !isXaiOauthProvider && !codexApiKey.trim()) {
           issues.push(
@@ -2805,6 +2832,7 @@ function ProviderFormFull({
       category={category}
       // 状态还没读到时先进表单：表单里仍有前往授权中心的入口，WSL 下也不会走进死路
       claudeOfficialBlocked={claudeBlockedByWsl !== false}
+      allowCustom={appId !== "codex"}
     />
   );
 

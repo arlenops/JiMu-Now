@@ -216,13 +216,12 @@ export function SessionSourcesDialog({
             </DialogTitle>
             <DialogDescription className="text-body text-fg-2">
               {t("sessionManager.whereLead", {
-                defaultValue:
-                  "CC Switch 从这些位置读取会话。Claude Desktop 没有单独的会话记录。",
+                defaultValue: "JiMu_Now 从以下位置读取 Codex 会话。",
               })}
             </DialogDescription>
           </div>
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
-            {SESSION_APP_IDS.map((app) => (
+            {SESSION_APP_IDS.filter((app) => app === "codex").map((app) => (
               <li key={app} className="flex items-start gap-2.5 text-body">
                 <span className="flex h-5 w-4 shrink-0 items-center">
                   <AppGlyph app={app} size={14} badgeClassName="bg-surface" />

@@ -4,7 +4,7 @@ import { useToggleSkillApp } from "@/hooks/useSkills";
 import { APP_IDS_WITH, appHas } from "@/config/appSpecs";
 
 const STORAGE_KEY = "cc-switch:skills:install-to";
-const DEFAULT_TARGETS: AppId[] = ["claude", "codex"];
+const DEFAULT_TARGETS: AppId[] = ["codex"];
 
 function readStored(): AppId[] | null {
   try {
@@ -58,7 +58,7 @@ export function useSkillInstallTargets(visibleAppIds: readonly AppId[]) {
     apps: AppId[] = effective,
   ) => {
     const [first, ...rest] = apps;
-    const installed = await install(first ?? "claude");
+    const installed = await install(first ?? "codex");
     const failures: Array<{ id: string; app: AppId; error: unknown }> = [];
     for (const skill of installed) {
       for (const app of rest) {

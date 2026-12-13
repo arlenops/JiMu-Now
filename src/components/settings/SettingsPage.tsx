@@ -47,7 +47,7 @@ import {
   getDirtyDirectoryApps,
 } from "@/components/settings/sections/AppConfigSection";
 import { AppConfigSideNav } from "@/components/settings/sections/AppConfigSideNav";
-import { DIRECTORY_APPS, type DirectoryAppId } from "@/config/directoryApps";
+import { type DirectoryAppId } from "@/config/directoryApps";
 import { cn } from "@/lib/utils";
 import {
   SettingsBlock,
@@ -57,11 +57,10 @@ import {
 } from "@/components/settings/SettingsLayout";
 import { useSettings } from "@/hooks/useSettings";
 import { useImportExport } from "@/hooks/useImportExport";
-import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
 import type { SettingsFormState } from "@/hooks/useSettings";
 import { isTextEditableTarget } from "@/utils/domUtils";
 
-const DEFAULT_APP_CONFIG: DirectoryAppId = DIRECTORY_APPS[0].app;
+const DEFAULT_APP_CONFIG: DirectoryAppId = "codex";
 
 const SECTION_ICON: Record<
   SettingsSection,
@@ -137,12 +136,10 @@ export function SettingsPage({
   } = useImportExport({ onImportSuccess });
 
   const [showRestartPrompt, setShowRestartPrompt] = useState(false);
-  const {
-    orderedApps: orderedAppConfigs,
-    installedApps: installedAppConfigs,
-    notInstalledApps: notInstalledAppConfigs,
-    hasInstalledGrouping,
-  } = useAppDisplayOrder(settings, i18n?.language);
+  const orderedAppConfigs: DirectoryAppId[] = useMemo(() => ["codex"], []);
+  const installedAppConfigs: DirectoryAppId[] = useMemo(() => ["codex"], []);
+  const notInstalledAppConfigs: DirectoryAppId[] = useMemo(() => [], []);
+  const hasInstalledGrouping = false;
   const firstAppConfig = orderedAppConfigs[0] ?? DEFAULT_APP_CONFIG;
   const [activeAppConfig, setActiveAppConfig] = useState<DirectoryAppId>(
     () => appConfigScrollTarget ?? firstAppConfig,
@@ -698,7 +695,11 @@ export function SettingsPage({
     }
   };
 
-  const showAppConfigNav = section === "appConfig" && !isBusy && hasSettings;
+  const showAppConfigNav =
+    section === "appConfig" &&
+    !isBusy &&
+    hasSettings &&
+    orderedAppConfigs.length > 1;
 
   return (
     <>

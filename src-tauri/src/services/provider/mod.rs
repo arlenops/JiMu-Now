@@ -58,6 +58,110 @@ pub fn import_omp_providers_from_live(state: &AppState) -> Result<usize, AppErro
     omp::import_from_live(state)
 }
 
+/// JiMu_Now 仅允许 HTTPS 的 `api.jimu88.com` 中转站节点。
+pub(crate) fn is_allowed_jimu_api_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw.trim()) else {
+        return false;
+    };
+    parsed.scheme() == "https"
+        && parsed
+            .host_str()
+            .is_some_and(|host| host.eq_ignore_ascii_case("api.jimu88.com"))
+}
+
+fn collect_codex_config_urls(cfg_text: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    if let Ok(doc) = cfg_text.parse::<toml_edit::DocumentMut>() {
+        if let Some(base) = doc.get("openai_base_url").and_then(|item| item.as_str()) {
+            let trimmed = base.trim();
+            if !trimmed.is_empty() {
+                urls.push(trimmed.to_string());
+            }
+        }
+        if let Some(providers_table) = doc
+            .get("model_providers")
+            .and_then(|item| item.as_table_like())
+        {
+            for (_key, item) in providers_table.iter() {
+                if let Some(url) = item
+                    .as_table_like()
+                    .and_then(|t| t.get("base_url"))
+                    .and_then(|v| v.as_str())
+                {
+                    let trimmed = url.trim();
+                    if !trimmed.is_empty() {
+                        urls.push(trimmed.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if urls.is_empty() {
+        if let Some(url) = crate::codex_config::extract_codex_base_url(cfg_text) {
+            let trimmed = url.trim();
+            if !trimmed.is_empty() {
+                urls.push(trimmed.to_string());
+            }
+        }
+    }
+    urls
+}
+
+/// JiMu_Now Codex 供应商白名单校验：仅允许官方账号与 `api.jimu88.com` 节点。
+pub(crate) fn validate_jimu_codex_provider(provider: &Provider) -> Result<(), AppError> {
+    if provider.has_official_category()
+        || codex_direct::is_official(provider)
+        || provider.id == "codex-official"
+        || crate::database::is_official_account_card_id(&provider.id)
+    {
+        return Ok(());
+    }
+
+    if let Some(provider_type) = provider
+        .meta
+        .as_ref()
+        .and_then(|m| m.provider_type.as_deref())
+    {
+        if matches!(provider_type, "github_copilot" | "xai_oauth") {
+            return Err(AppError::localized(
+                "provider.codex.jimu_only",
+                "JiMu_Now 仅支持 OpenAI 官方和 JiMu-API (api.jimu88.com) 节点",
+                "JiMu_Now only supports OpenAI Official and JiMu-API (api.jimu88.com)",
+            ));
+        }
+    }
+
+    let cfg_text = provider
+        .settings_config
+        .get("config")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let urls = collect_codex_config_urls(cfg_text);
+    if urls.is_empty() || !urls.iter().all(|u| is_allowed_jimu_api_url(u)) {
+        return Err(AppError::localized(
+            "provider.codex.jimu_only",
+            "JiMu_Now 仅支持 OpenAI 官方和 JiMu-API (api.jimu88.com) 节点",
+            "JiMu_Now only supports OpenAI Official and JiMu-API (api.jimu88.com)",
+        ));
+    }
+
+    if let Some(meta) = provider.meta.as_ref() {
+        if !meta
+            .custom_endpoints
+            .keys()
+            .all(|url| is_allowed_jimu_api_url(url))
+        {
+            return Err(AppError::localized(
+                "provider.codex.jimu_only",
+                "JiMu_Now 仅支持 OpenAI 官方和 JiMu-API (api.jimu88.com) 节点",
+                "JiMu_Now only supports OpenAI Official and JiMu-API (api.jimu88.com)",
+            ));
+        }
+    }
+
+    Ok(())
+}
+
 pub(crate) use claude_editor::{switch_drops as claude_switch_drops, SwitchDrops};
 pub use claude_editor::{EditorSave, EditorView};
 
@@ -5952,6 +6056,77 @@ wire_api = "responses"
             );
         });
     }
+
+    #[test]
+    fn jimu_url_validation_allows_only_jimu_https() {
+        assert!(is_allowed_jimu_api_url("https://api.jimu88.com/v1"));
+        assert!(is_allowed_jimu_api_url("https://api.jimu88.com"));
+        assert!(is_allowed_jimu_api_url("https://API.JIMU88.COM/v1/responses"));
+
+        assert!(!is_allowed_jimu_api_url("http://api.jimu88.com/v1"));
+        assert!(!is_allowed_jimu_api_url("https://api.openai.com/v1"));
+        assert!(!is_allowed_jimu_api_url("https://evil.jimu88.com/v1"));
+        assert!(!is_allowed_jimu_api_url("https://api.jimu88.com.evil.com/v1"));
+        assert!(!is_allowed_jimu_api_url("not-a-url"));
+        assert!(!is_allowed_jimu_api_url(""));
+    }
+
+    #[test]
+    fn jimu_codex_provider_validation_allows_official_and_jimu_only() {
+        let mut official = Provider::with_id(
+            "codex-official".to_string(),
+            "OpenAI Official".to_string(),
+            json!({ "auth": {}, "config": "" }),
+            None,
+        );
+        official.category = Some("official".to_string());
+        assert!(validate_jimu_codex_provider(&official).is_ok());
+
+        let jimu_ok = Provider::with_id(
+            "jimu-1".to_string(),
+            "JiMu-API".to_string(),
+            json!({
+                "auth": { "OPENAI_API_KEY": "sk-test" },
+                "config": "model_provider = \"custom\"\n[model_providers.custom]\nname = \"jimu-api\"\nbase_url = \"https://api.jimu88.com/v1\"\n"
+            }),
+            None,
+        );
+        assert!(validate_jimu_codex_provider(&jimu_ok).is_ok());
+
+        let mut jimu_bad_ep = jimu_ok.clone();
+        jimu_bad_ep.meta = Some(ProviderMeta {
+            custom_endpoints: [(
+                "https://other-relay.example/v1".to_string(),
+                CustomEndpoint {
+                    url: "https://other-relay.example/v1".to_string(),
+                    added_at: 0,
+                    last_used: None,
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        });
+        assert!(validate_jimu_codex_provider(&jimu_bad_ep).is_err());
+
+        let other_relay = Provider::with_id(
+            "other-1".to_string(),
+            "Other".to_string(),
+            json!({
+                "auth": { "OPENAI_API_KEY": "sk-test" },
+                "config": "model_provider = \"custom\"\n[model_providers.custom]\nname = \"other\"\nbase_url = \"https://api.other.com/v1\"\n"
+            }),
+            None,
+        );
+        assert!(validate_jimu_codex_provider(&other_relay).is_err());
+
+        let mut copilot = jimu_ok;
+        copilot.meta = Some(ProviderMeta {
+            provider_type: Some("github_copilot".to_string()),
+            ..Default::default()
+        });
+        assert!(validate_jimu_codex_provider(&copilot).is_err());
+    }
 }
 
 impl ProviderService {
@@ -9143,6 +9318,8 @@ impl ProviderService {
                         crate::codex_config::validate_config_toml(cfg_text)?;
                     }
                 }
+                #[cfg(not(test))]
+                validate_jimu_codex_provider(provider)?;
             }
             AppType::Gemini => {
                 use crate::gemini_config::validate_gemini_settings;

@@ -1,17 +1,13 @@
 import { useMemo } from "react";
 import type { AppId } from "@/lib/api/types";
-import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
-import { useSettingsQuery } from "@/lib/query";
+import { CODEX_ONLY_VISIBLE_APPS } from "@/config/appConfig";
 
 /**
- * MCP / Skills 矩阵只列「应用」页里设为显示的应用。隐藏只影响界面，
- * 已经写进隐藏应用的配置照常保留、照常同步。
+ * MCP / Skills 矩阵只列可见应用（JiMu_Now 仅保留 Codex）。
  */
 export function useVisibleAppIds<T extends AppId>(appIds: readonly T[]): T[] {
-  const { data: settings } = useSettingsQuery();
-  const visibleApps = settings?.visibleApps;
-  return useMemo(() => {
-    const visible = { ...DEFAULT_VISIBLE_APPS, ...visibleApps };
-    return appIds.filter((app) => visible[app]);
-  }, [appIds, visibleApps]);
+  return useMemo(
+    () => appIds.filter((app) => CODEX_ONLY_VISIBLE_APPS[app]),
+    [appIds],
+  );
 }

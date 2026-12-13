@@ -17,11 +17,11 @@ pub fn parse_deeplink_url(url_str: &str) -> Result<DeepLinkImportRequest, AppErr
     let url = Url::parse(url_str)
         .map_err(|e| AppError::InvalidInput(format!("Invalid deep link URL: {e}")))?;
 
-    // Validate scheme
+    // Validate scheme (accept both jimunow:// and ccswitch:// for compatibility)
     let scheme = url.scheme();
-    if scheme != "ccswitch" {
+    if scheme != "ccswitch" && scheme != "jimunow" {
         return Err(AppError::InvalidInput(format!(
-            "Invalid scheme: expected 'ccswitch', got '{scheme}'"
+            "Invalid scheme: expected 'jimunow' or 'ccswitch', got '{scheme}'"
         )));
     }
 
@@ -512,5 +512,22 @@ mod tests {
 
         let valid = "ccswitch://v1/import?resource=provider&app=claude&name=Test&endpoint=https%3A%2F%2Fapi.example.com&apiKey=sk-1&usageBaseUrl=https%3A%2F%2Fusage.example.com";
         assert!(parse_deeplink_url(valid).is_ok());
+    }
+
+    #[test]
+    fn jimu_deeplink_accepts_jimunow_and_ccswitch_schemes() {
+        for scheme in ["jimunow", "ccswitch"] {
+            let link = format!(
+                "{scheme}://v1/import?resource=provider&app=codex&name=JiMu-API&endpoint=https%3A%2F%2Fapi.jimu88.com%2Fv1&apiKey=sk-jimu"
+            );
+            let parsed = parse_deeplink_url(&link).expect("scheme should parse");
+            assert_eq!(parsed.app.as_deref(), Some("codex"));
+            assert_eq!(
+                parsed.endpoint.as_deref(),
+                Some("https://api.jimu88.com/v1")
+            );
+        }
+        let invalid = "other://v1/import?resource=provider&app=codex&name=Test&endpoint=https%3A%2F%2Fapi.jimu88.com%2Fv1&apiKey=sk-1";
+        assert!(parse_deeplink_url(invalid).is_err());
     }
 }

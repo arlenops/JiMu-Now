@@ -18,6 +18,7 @@ interface EndpointFieldProps {
   showManageButton?: boolean;
   onManageClick?: () => void;
   manageButtonLabel?: string;
+  readOnly?: boolean;
 }
 
 export function EndpointField({
@@ -32,6 +33,7 @@ export function EndpointField({
   showManageButton = true,
   onManageClick,
   manageButtonLabel,
+  readOnly = false,
 }: EndpointFieldProps) {
   const { t } = useTranslation();
 
@@ -68,7 +70,11 @@ export function EndpointField({
         id={id}
         type="text"
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          if (!readOnly) onChange(e.target.value);
+        }}
+        readOnly={readOnly}
+        className={readOnly ? "bg-subtle text-fg-2 cursor-not-allowed" : undefined}
         placeholder={placeholder}
         autoComplete="off"
         aria-required={required}

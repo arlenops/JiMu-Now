@@ -1,10 +1,10 @@
 [package]
-name = "cc-switch"
-version = "4.0.54"
-description = "All-in-One Assistant for Claude Code, Codex & Gemini CLI"
-authors = ["Jason Young"]
+name = "jimu-now"
+version = "1.0.0"
+description = "JiMu_Now - Codex Provider Assistant"
+authors = ["JiMu_Now"]
 license = "MIT"
-repository = "https://github.com/farion1231/cc-switch"
+repository = "https://github.com/arlenops/JiMu-Now"
 edition = "2021"
 rust-version = "1.85.0"
 
@@ -18,7 +18,7 @@ crate-type = ["rlib"]
 doctest = false
 
 [[bin]]
-name = "cc-switch"
+name = "jimu-now"
 path = "src/main.rs"
 # main.rs 仅负责启动入口（0 个单元测试）；关闭 test 目标避免 cargo test / nextest 多编多链一个测试二进制。
 test = false

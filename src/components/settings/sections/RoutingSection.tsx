@@ -18,7 +18,6 @@ import { useProxyStatus } from "@/hooks/useProxyStatus";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { HelpTip, DisabledReason } from "@/components/ui/help-tip";
-import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { AutoFailoverConfigPanel } from "@/components/proxy/AutoFailoverConfigPanel";
 import { RectifierConfigPanel } from "@/components/settings/RectifierConfigPanel";
@@ -32,11 +31,7 @@ import {
 } from "@/components/settings/SettingsLayout";
 import type { AppMode } from "@/types/proxy";
 import { cn } from "@/lib/utils";
-import {
-  APP_IDS_WITH,
-  ROUTE_MODE_APP_IDS,
-  type AppIdWith,
-} from "@/config/appSpecs";
+import { ROUTE_MODE_APP_IDS } from "@/config/appSpecs";
 
 interface RoutingSectionProps {
   /** 「前往」打开这个应用的供应商页 */
@@ -107,8 +102,6 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
   const [clientHost, setClientHost] = useState("");
   const [clientHostError, setClientHostError] = useState<string | null>(null);
   const [confirmExitAll, setConfirmExitAll] = useState(false);
-  const [failoverApp, setFailoverApp] =
-    useState<AppIdWith<"localProxy">>("claude");
 
   useEffect(() => {
     if (config) {
@@ -137,6 +130,7 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
   };
 
   const usingApps = ROUTE_MODE_APP_IDS.flatMap((app, index) => {
+    if (app !== "codex") return [];
     const view = modeQueries[index]?.data;
     if (!view || view.mode === "direct") return [];
     const routeName =
@@ -432,17 +426,7 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
         }}
       >
         <div className="space-y-4 rounded-panel border border-border bg-surface p-5">
-          <SegmentedControl
-            size="sm"
-            aria-label={t("settings.advanced.failover.title")}
-            value={failoverApp}
-            onValueChange={setFailoverApp}
-            items={APP_IDS_WITH.localProxy.map((app) => ({
-              value: app,
-              label: APP_DISPLAY_NAME[app],
-            }))}
-          />
-          <AutoFailoverConfigPanel key={failoverApp} appType={failoverApp} />
+          <AutoFailoverConfigPanel key="codex" appType="codex" />
         </div>
       </SettingsBlock>
 

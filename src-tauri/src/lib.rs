@@ -894,52 +894,46 @@ pub fn run() {
             let fresh_install_at_startup =
                 app_state.db.is_providers_empty().unwrap_or(false);
 
-            for app_type in
-                crate::app_config::AppType::all()
-                    .filter(crate::services::provider::imports_default_config)
+            // JiMu_Now 仅保留 Codex：启动时只导入 Codex live 配置与官方种子
             {
-                if !crate::services::provider::should_import_default_config_on_startup(
+                let app_type = crate::app_config::AppType::Codex;
+                if crate::services::provider::should_import_default_config_on_startup(
                     &app_state,
                     &app_type,
                 )
                 .unwrap_or(false)
                 {
+                    match crate::services::provider::import_default_config(
+                        &app_state,
+                        app_type.clone(),
+                    ) {
+                        Ok(true) => log::info!(
+                            "✓ Imported live config for {} as default provider",
+                            app_type.as_str()
+                        ),
+                        Ok(false) => log::debug!(
+                            "○ {} live import skipped",
+                            app_type.as_str()
+                        ),
+                        Err(e) => log::debug!(
+                            "○ No live config to import for {}: {e}",
+                            app_type.as_str()
+                        ),
+                    }
+                } else {
                     log::debug!(
                         "○ {} already has providers; live import skipped",
                         app_type.as_str()
                     );
-                    continue;
-                }
-
-                match crate::services::provider::import_default_config(
-                    &app_state,
-                    app_type.clone(),
-                ) {
-                    Ok(true) => log::info!(
-                        "✓ Imported live config for {} as default provider",
-                        app_type.as_str()
-                    ),
-                    Ok(false) => log::debug!(
-                        "○ {} already has providers; live import skipped",
-                        app_type.as_str()
-                    ),
-                    Err(e) => log::debug!(
-                        "○ No live config to import for {}: {e}",
-                        app_type.as_str()
-                    ),
                 }
             }
 
-            if let Err(error) = crate::services::provider::initialize_dsh_profiles(&app_state) {
-                log::warn!("Initializing DeepSeek Harness profiles failed: {error}");
-            }
-
-            match app_state.db.init_default_official_providers() {
+            match app_state.db.init_codex_official_provider() {
                 Ok(count) if count > 0 => {
-                    log::info!("✓ Seeded {count} official provider(s)");
+                    log::info!("✓ Seeded {count} Codex official provider(s)");
                 }
                 Ok(_) => {}
-                Err(e) => log::warn!("✗ Failed to seed official providers: {e}"),
+                Err(e) => log::warn!("✗ Failed to seed Codex official provider: {e}"),
             }
 
             {

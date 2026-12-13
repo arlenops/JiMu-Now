@@ -45,6 +45,15 @@ pub fn add_custom_endpoint(
         ));
     }
 
+    #[cfg(not(test))]
+    if matches!(app_type, AppType::Codex) && !super::is_allowed_jimu_api_url(&normalized) {
+        return Err(AppError::localized(
+            "provider.codex.jimu_only",
+            "JiMu_Now 仅支持 OpenAI 官方和 JiMu-API (api.jimu88.com) 节点",
+            "JiMu_Now only supports OpenAI Official and JiMu-API (api.jimu88.com)",
+        ));
+    }
+
     state
         .db
         .add_custom_endpoint(&app_type, provider_id, &normalized)?;

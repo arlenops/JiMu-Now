@@ -1829,26 +1829,43 @@ export function CodexFormFields({
     </>
   );
 
+  const isCodexEndpointLocked = appId === "codex";
+
   const endpointSection = (
     <>
-      {/* Codex Base URL 输入框（托管 OAuth 端点由 adapter 硬定向，不展示） */}
+      {/* Codex Base URL 输入框（JiMu_Now 锁定为 JiMu-API 节点；托管 OAuth 端点不展示） */}
       {shouldShowSpeedTest && !isCopilotPreset && !isXaiOauthPreset && (
         <EndpointField
           id="codexBaseUrl"
           label={t("codexConfig.apiUrlLabel")}
-          value={codexBaseUrl}
+          value={
+            isCodexEndpointLocked
+              ? codexBaseUrl || "https://api.jimu88.com/v1"
+              : codexBaseUrl
+          }
           onChange={onBaseUrlChange}
+          readOnly={isCodexEndpointLocked}
+          showManageButton={!isCodexEndpointLocked}
           placeholder={t("providerForm.codexApiEndpointPlaceholder")}
-          help={t("providerForm.codexApiHint")}
-          onManageClick={() => onEndpointModalToggle(true)}
+          help={
+            isCodexEndpointLocked
+              ? "已锁定为 JiMu-API 节点 (https://api.jimu88.com/v1)"
+              : t("providerForm.codexApiHint")
+          }
+          onManageClick={
+            isCodexEndpointLocked ? undefined : () => onEndpointModalToggle(true)
+          }
         />
       )}
     </>
   );
 
-  // 完整 URL 跟着地址框（托管 OAuth 端点由 adapter 硬定向，没有这个开关）。
+  // 完整 URL 跟着地址框（JiMu_Now 锁定 Codex 端点，隐藏完整 URL 与测速弹窗）。
   const showFullUrlToggle =
-    shouldShowSpeedTest && !isCopilotPreset && !isXaiOauthPreset;
+    shouldShowSpeedTest &&
+    !isCopilotPreset &&
+    !isXaiOauthPreset &&
+    !isCodexEndpointLocked;
   const fullUrlToggle = (
     <FullUrlToggle
       checked={isFullUrl}
@@ -1860,7 +1877,7 @@ export function CodexFormFields({
   const speedTestModal = (
     <>
       {/* 端点测速弹窗 - Codex */}
-      {shouldShowSpeedTest && isEndpointModalOpen && (
+      {shouldShowSpeedTest && !isCodexEndpointLocked && isEndpointModalOpen && (
         <EndpointSpeedTest
           appId={appId}
           providerId={providerId}

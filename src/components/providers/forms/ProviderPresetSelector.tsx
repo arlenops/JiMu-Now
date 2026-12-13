@@ -148,6 +148,8 @@ interface ProviderPresetSelectorProps {
   barAction?: React.ReactNode;
   /** Claude 官方预设不能跳授权中心（配置目录在 WSL，或状态还没读到）：留在表单里 */
   claudeOfficialBlocked?: boolean;
+  /** 是否允许选择「自定义配置」（JiMu_Now 对 Codex 关闭） */
+  allowCustom?: boolean;
 }
 
 /**
@@ -162,6 +164,7 @@ export function ProviderPresetSelector({
   onManageUniversalProviders,
   barAction,
   claudeOfficialBlocked,
+  allowCustom = true,
 }: Readonly<ProviderPresetSelectorProps>) {
   const step = usePresetStep();
   const registerSelector = step?.registerSelector;
@@ -192,6 +195,7 @@ export function ProviderPresetSelector({
         onPick={pick}
         onUniversalPresetSelect={onUniversalPresetSelect}
         onManageUniversalProviders={onManageUniversalProviders}
+        allowCustom={allowCustom}
       />,
       step.host,
     );
@@ -214,6 +218,7 @@ export function ProviderPresetSelector({
             selectedPresetId={selectedPresetId}
             onUniversalPresetSelect={onUniversalPresetSelect}
             onManageUniversalProviders={onManageUniversalProviders}
+            allowCustom={allowCustom}
           />
         </div>
         {entry && versions.length > 1 && (
@@ -563,6 +568,7 @@ interface PresetPickerProps {
   onPick: (id: string) => void;
   onUniversalPresetSelect?: (preset: UniversalProviderPreset) => void;
   onManageUniversalProviders?: () => void;
+  allowCustom?: boolean;
 }
 
 function PresetPicker({
@@ -572,6 +578,7 @@ function PresetPicker({
   onPick,
   onUniversalPresetSelect,
   onManageUniversalProviders,
+  allowCustom = true,
 }: PresetPickerProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
@@ -640,7 +647,7 @@ function PresetPicker({
   ];
   const searching = query.trim().length > 0;
 
-  const customRow = (
+  const customRow = allowCustom ? (
     <PresetRow
       icon={<PresetIconBox />}
       name={t("providerPreset.custom")}
@@ -648,7 +655,7 @@ function PresetPicker({
       selected={selectedPresetId === "custom"}
       onClick={() => onPick("custom")}
     />
-  );
+  ) : null;
   const renderRow = ({ row, hits }: VisiblePresetRow) => {
     const first = row.versions[0];
     // 搜索命中某个版本时选中那个版本，否则选第一个
@@ -754,18 +761,22 @@ function PresetPicker({
               <p className="text-body text-fg-1">
                 {t("providerPreset.noResults", { query: query.trim() })}
               </p>
-              <p className="text-caption text-fg-2">
-                {t("providerPreset.noResultsHint")}
-              </p>
-              <Button
-                type="button"
-                variant="neutral"
-                size="compact"
-                className="mt-1"
-                onClick={() => onPick("custom")}
-              >
-                {t("providerPreset.useCustom")}
-              </Button>
+              {allowCustom && (
+                <>
+                  <p className="text-caption text-fg-2">
+                    {t("providerPreset.noResultsHint")}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="neutral"
+                    size="compact"
+                    className="mt-1"
+                    onClick={() => onPick("custom")}
+                  >
+                    {t("providerPreset.useCustom")}
+                  </Button>
+                </>
+              )}
             </div>
           ) : category === "universal" ? (
             <div className="grid grid-cols-2 gap-2">
@@ -798,7 +809,9 @@ function PresetPicker({
           ) : category === "all" ? (
             // 「全部」按左侧分类分段，段内按名称；自定义配置固定在最上面
             <div className="flex flex-col gap-4">
-              <div className="grid grid-cols-2 gap-2">{customRow}</div>
+              {customRow && (
+                <div className="grid grid-cols-2 gap-2">{customRow}</div>
+              )}
               {sectionPresetRows(shown).map((section) => (
                 <section
                   key={section.group}

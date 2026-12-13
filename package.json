@@ -1,7 +1,7 @@
 {
-  "name": "cc-switch",
-  "version": "4.0.54",
-  "description": "All-in-One Assistant for Claude Code, Codex & Gemini CLI",
+  "name": "jimu-now",
+  "version": "1.0.0",
+  "description": "JiMu_Now - Codex Provider Assistant",
   "type": "module",
   "scripts": {
     "dev": "pnpm tauri dev",

@@ -1437,6 +1437,14 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         provider.website_url = Some("https://github.com/features/copilot/cli".to_string());
     }
 
+    #[cfg(not(test))]
+    if matches!(app_type, AppType::Codex) && super::validate_jimu_codex_provider(&provider).is_err() {
+        log::info!(
+            "Skipping non-JiMu Codex live config import (only Official and api.jimu88.com are allowed)"
+        );
+        return Ok(false);
+    }
+
     state.db.save_provider(&app_type, &provider)?;
     // Copilot 是累加式，没有直连指针：「默认」看 Copilot 自己的 settings.json。
     if !app_type.spec().additive {

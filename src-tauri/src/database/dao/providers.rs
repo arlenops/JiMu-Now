@@ -964,6 +964,53 @@ impl Database {
         Ok(inserted)
     }
 
+    /// JiMu_Now 启动时调用：仅初始化 Codex 官方供应商种子，避免写入其他隐藏 Agent 的预设。
+    pub fn init_codex_official_provider(&self) -> Result<usize, AppError> {
+        use crate::database::dao::providers_seed::{OFFICIAL_SEEDS, CODEX_OFFICIAL_PROVIDER_ID};
+
+        if self
+            .get_bool_flag("official_providers_seeded")
+            .unwrap_or(false)
+        {
+            return Ok(0);
+        }
+
+        let mut inserted = 0_usize;
+        let now_ms = chrono::Utc::now().timestamp_millis();
+
+        if let Some(seed) = OFFICIAL_SEEDS
+            .iter()
+            .find(|s| s.id == CODEX_OFFICIAL_PROVIDER_ID)
+        {
+            if !self.provider_exists(seed.id, &seed.app_type)? {
+                let next_sort_index = self.next_sort_index_for_app(&seed.app_type)?;
+                let settings_config: serde_json::Value =
+                    serde_json::from_str(seed.settings_config_json).map_err(|e| {
+                        AppError::Database(format!("Seed JSON parse failed for {}: {e}", seed.id))
+                    })?;
+
+                let mut provider = Provider::with_id(
+                    seed.id.to_string(),
+                    seed.name.to_string(),
+                    settings_config,
+                    Some(seed.website_url.to_string()),
+                );
+                provider.category = Some("official".to_string());
+                provider.icon = Some(seed.icon.to_string());
+                provider.icon_color = Some(seed.icon_color.to_string());
+                provider.sort_index = Some(next_sort_index);
+                provider.created_at = Some(now_ms);
+
+                self.save_provider(&seed.app_type, &provider)?;
+                inserted += 1;
+                log::info!("✓ Seeded official provider: {} ({})", seed.name, seed.app_type);
+            }
+        }
+
+        self.set_setting("official_providers_seeded", "true")?;
+        Ok(inserted)
+    }
+
     /// 按 id 兜底插入单条 official seed（仅当目标表中该 id 不存在时插入）。
     ///
     /// 与 `init_default_official_providers` 不同：

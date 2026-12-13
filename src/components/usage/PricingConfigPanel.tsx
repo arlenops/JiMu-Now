@@ -39,7 +39,7 @@ import {
   parseFiniteNumber,
 } from "./format";
 import { usageTable } from "./usageTable";
-import { APP_IDS_WITH, type AppIdWith } from "@/config/appSpecs";
+import { type AppIdWith } from "@/config/appSpecs";
 
 type PricingModelSource = "request" | "response";
 
@@ -105,6 +105,8 @@ export function filterPricingByPrefix(
   return matches;
 }
 
+const CODEX_PROXY_APPS: readonly AppIdWith<"localProxy">[] = ["codex"];
+
 function useBillingSources() {
   const { t } = useTranslation();
   const [sources, setSources] = useState<SourceState>(DEFAULT_SOURCES);
@@ -116,7 +118,7 @@ function useBillingSources() {
       setIsLoading(true);
       try {
         const results = await Promise.all(
-          APP_IDS_WITH.localProxy.map(async (app) => {
+          CODEX_PROXY_APPS.map(async (app) => {
             const source = await proxyApi.getPricingModelSource(app);
             return {
               app,
@@ -168,7 +170,7 @@ function BillingDefaultsDialog({
     if (open) setDraft(initial);
   }, [open, initial]);
 
-  const isDirty = APP_IDS_WITH.localProxy.some(
+  const isDirty = CODEX_PROXY_APPS.some(
     (app) => draft[app] !== initial[app],
   );
 
@@ -176,7 +178,7 @@ function BillingDefaultsDialog({
     setIsSaving(true);
     try {
       await Promise.all(
-        APP_IDS_WITH.localProxy.map((app) =>
+        CODEX_PROXY_APPS.map((app) =>
           proxyApi.setPricingModelSource(app, draft[app]),
         ),
       );
@@ -211,12 +213,12 @@ function BillingDefaultsDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col px-6 py-2">
-          {APP_IDS_WITH.localProxy.map((app, index) => (
+          {CODEX_PROXY_APPS.map((app, index) => (
             <div
               key={app}
               className={cn(
                 "flex h-11 items-center gap-3",
-                index < APP_IDS_WITH.localProxy.length - 1 &&
+                index < CODEX_PROXY_APPS.length - 1 &&
                   "border-b border-border",
               )}
             >
@@ -288,7 +290,7 @@ function BillingDefaultsRow() {
   const groups = (["response", "request"] as const)
     .map((source) => ({
       source,
-      apps: APP_IDS_WITH.localProxy
+      apps: CODEX_PROXY_APPS
         .filter((app) => sources[app] === source)
         .map((app) => APP_DISPLAY_NAME[app]),
     }))

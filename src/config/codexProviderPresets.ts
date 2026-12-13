@@ -226,6 +226,20 @@ export const codexProviderPresets: CodexProviderPreset[] = [
     iconColor: "#00A67E",
   },
   {
+    name: "JiMu-API",
+    websiteUrl: "https://api.jimu88.com",
+    apiKeyUrl: "https://api.jimu88.com",
+    category: "third_party",
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "jimu-api",
+      "https://api.jimu88.com/v1",
+      "gpt-5.4",
+    ),
+    endpointCandidates: ["https://api.jimu88.com/v1"],
+    icon: "jimu",
+  },
+  {
     name: "GitHub Copilot",
     websiteUrl: "https://github.com/features/copilot",
     auth: {},

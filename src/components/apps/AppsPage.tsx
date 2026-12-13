@@ -48,7 +48,7 @@ import { providersApi } from "@/lib/api/providers";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import type { ToolInstallationOverview } from "@/lib/api/settings";
 import type { VisibleApps } from "@/types";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { CODEX_ONLY_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import {
   getDesktopAppStatus,
   isToolPresent,
@@ -312,9 +312,16 @@ export function AppsPage() {
     staleTime: 30_000,
   });
 
-  // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
-  const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
-    useAppDisplayOrder(settings, i18n.language, { workbuddyStatusEnabled });
+  // 与侧栏、应用配置共用探测结果及冷启动缓存（JiMu_Now 仅保留 Codex）。
+  const {
+    orderedApps: allOrderedApps,
+    installedApps: allInstalledApps,
+    notInstalledApps: allNotInstalledApps,
+    hasInstalledGrouping,
+  } = useAppDisplayOrder(settings, i18n.language, { workbuddyStatusEnabled });
+  const orderedApps = allOrderedApps.filter((app) => app === "codex");
+  const installedApps = allInstalledApps.filter((app) => app === "codex");
+  const notInstalledApps = allNotInstalledApps.filter((app) => app === "codex");
   // 拖动仍更新完整的基准顺序，分组只影响展示。
   const appOrder = orderAppIds(settings?.appOrder);
   const toRow = (app: AppId): Row =>
@@ -390,10 +397,7 @@ export function AppsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tools.toolDiagnostics]);
 
-  const visibleApps: VisibleApps = {
-    ...DEFAULT_VISIBLE_APPS,
-    ...settings?.visibleApps,
-  };
+  const visibleApps: VisibleApps = CODEX_ONLY_VISIBLE_APPS;
   const visibleCount = Object.values(visibleApps).filter(Boolean).length;
 
   const setVisible = (app: AppId, visible: boolean) => {

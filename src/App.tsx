@@ -20,7 +20,7 @@ import {
   Search,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { Provider, VisibleApps } from "@/types";
+import type { Provider } from "@/types";
 import { KNOWN_APP_TYPES, type AppTypeFilter } from "@/types/usage";
 import type { EnvConflict } from "@/types/env";
 import type { SubscriptionQuota } from "@/types/subscription";
@@ -137,7 +137,7 @@ import {
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { CODEX_ONLY_VISIBLE_APPS } from "@/config/appConfig";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
 import { preloadOnIdle } from "@/lib/preloadOnIdle";
 import { useCreateEditProviderStore } from "@/components/providers/editProviderStore";
@@ -228,13 +228,7 @@ interface SyncStatusUpdatedPayload {
 
 type OpenClawConfigTab = "env" | "tools" | "agents";
 
-const getInitialApp = (): AppId => {
-  const saved = localStorage.getItem(APP_STORAGE_KEY) as AppId | null;
-  if (saved && APP_IDS.includes(saved)) {
-    return saved;
-  }
-  return "claude";
-};
+const getInitialApp = (): AppId => "codex";
 
 function App() {
   const { t, i18n } = useTranslation();
@@ -251,9 +245,7 @@ function App() {
   const settingsReturnViewRef = useRef<View>("providers");
   const [openclawConfigTab, setOpenclawConfigTab] =
     useState<OpenClawConfigTab>("env");
-  const [promptsApp, setPromptsApp] = useState<AppId>(() =>
-    appHas(sharedFeatureApp, "prompts") ? sharedFeatureApp : "claude",
-  );
+  const [promptsApp, setPromptsApp] = useState<AppId>("codex");
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [hasOpenedAdd, setHasOpenedAdd] = useState(false);
   const [authScrollTarget, setAuthScrollTarget] =
@@ -309,26 +301,13 @@ function App() {
   // Windows 一律去掉系统标题栏，用页头里的应用内窗口按钮；Linux 由设置决定
   const useAppWindowControls =
     isWindows() || (isLinux() && (settingsData?.useAppWindowControls ?? false));
-  const visibleApps = useMemo<VisibleApps>(
-    () => ({
-      ...DEFAULT_VISIBLE_APPS,
-      ...settingsData?.visibleApps,
-    }),
-    [settingsData?.visibleApps],
-  );
-
-  const getFirstVisibleApp = (): AppId => {
-    return (
-      orderAppIds(settingsData?.appOrder).find((app) => visibleApps[app]) ??
-      "claude"
-    );
-  };
+  const visibleApps = CODEX_ONLY_VISIBLE_APPS;
 
   useEffect(() => {
-    if (!visibleApps[activeApp]) {
-      setActiveApp(getFirstVisibleApp());
+    if (activeApp !== "codex") {
+      setActiveApp("codex");
     }
-  }, [visibleApps, activeApp]);
+  }, [activeApp]);
 
   // 启动后把其他可见应用的供应商列表预取进缓存：第一次切过去直接有数据，不先画骨架
   const providersPrefetchedRef = useRef(false);
@@ -1904,7 +1883,7 @@ function App() {
         return (
           <PluginsPage
             apps={APP_IDS_WITH.plugins.filter((app) => visibleApps[app])}
-            initialApp={appHas(activeApp, "plugins") ? activeApp : "claude"}
+            initialApp={appHas(activeApp, "plugins") ? activeApp : "codex"}
           />
         );
       case "prompts":
