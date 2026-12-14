@@ -16,7 +16,11 @@ export { jimuAccountApi } from "./jimuAccount";
 export { codexDesktopApi } from "./codexDesktop";
 export type {
   CodexDesktopStatus,
+  CodexImageAuthSource,
   CodexImageEnhancementStatus,
+  CodexImageMcpConfigView,
+  FetchCodexImageModelsInput,
+  SaveCodexImageMcpConfigInput,
 } from "./codexDesktop";
 export type {
   JimuAccountStatus,

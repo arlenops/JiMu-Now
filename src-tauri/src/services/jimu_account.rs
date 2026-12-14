@@ -75,6 +75,17 @@ pub struct JimuApiKeySummary {
     pub quota_used: Option<f64>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedJimuKey {
+    pub id: i64,
+    pub name: String,
+    pub key: String,
+    pub group_id: Option<i64>,
+    pub group_name: Option<String>,
+    pub platform: Option<String>,
+    pub rate_multiplier: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JimuAccountStatus {
@@ -570,6 +581,57 @@ impl JimuAccountManager {
 
         Ok(saved)
     }
+
+    /// 根据密钥 ID 解析完整的 JiMu-API 密钥详情（跨所有分组，不限制平台，不写入 Codex 供应商）。
+    pub async fn resolve_key_by_id(&self, key_id: i64) -> Result<ResolvedJimuKey, AppError> {
+        let _guard = self.op_lock.lock().await;
+        let path = default_session_path();
+        let mut session = require_session(&path)?;
+
+        let mut target = session
+            .cached_keys
+            .iter()
+            .find(|k| k.id == key_id)
+            .cloned();
+
+        if target.as_ref().is_none_or(|k| k.key.trim().is_empty()) {
+            let keys = fetch_keys_with_retry(&path, &mut session).await?;
+            session.cached_keys = keys;
+            let _ = save_session_to_path(&path, &session);
+            target = session
+                .cached_keys
+                .iter()
+                .find(|k| k.id == key_id)
+                .cloned();
+        }
+
+        extract_resolved_jimu_key(target.as_ref(), key_id)
+    }
+}
+
+fn extract_resolved_jimu_key(
+    matched: Option<&StoredJimuKey>,
+    key_id: i64,
+) -> Result<ResolvedJimuKey, AppError> {
+    let matched = matched
+        .ok_or_else(|| AppError::Message(format!("未找到 ID 为 {key_id} 的 JiMu-API 密钥")))?;
+    let raw_key = matched.key.trim().to_string();
+    if raw_key.is_empty() {
+        return Err(AppError::Message(format!(
+            "密钥「{}」未返回有效密钥值",
+            matched.name
+        )));
+    }
+
+    Ok(ResolvedJimuKey {
+        id: matched.id,
+        name: matched.name.clone(),
+        key: raw_key,
+        group_id: matched.group_id,
+        group_name: matched.group_name.clone(),
+        platform: matched.platform.clone(),
+        rate_multiplier: matched.rate_multiplier,
+    })
 }
 
 fn default_session_path() -> PathBuf {
@@ -1348,5 +1410,74 @@ mod tests {
         assert_eq!(loaded.selected_key_id, Some(42));
         clear_session_at_path(&path).unwrap();
         assert!(load_session_from_path(&path).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn resolve_key_by_id_returns_dedicated_non_openai_group_key_without_touching_provider() {
+        let _home = crate::test_support::TestHome::new();
+        let path = default_session_path();
+        let session = StoredJimuSession {
+            access_token: "token_img".into(),
+            refresh_token: None,
+            expires_at: Some(9_999_999_999),
+            user: None,
+            selected_key_id: Some(11),
+            cached_keys: vec![
+                StoredJimuKey {
+                    id: 11,
+                    name: "codex-main".into(),
+                    key: "sk-codex-main".into(),
+                    status: "active".into(),
+                    group_id: Some(1),
+                    group_name: Some("codex-pro".into()),
+                    platform: Some("openai".into()),
+                    rate_multiplier: Some(0.88),
+                    quota: None,
+                    quota_used: None,
+                },
+                StoredJimuKey {
+                    id: 22,
+                    name: "image-dedicated".into(),
+                    key: "sk-jimu-image-secret".into(),
+                    status: "active".into(),
+                    group_id: Some(9),
+                    group_name: Some("image-group".into()),
+                    platform: Some("gemini".into()),
+                    rate_multiplier: Some(1.0),
+                    quota: None,
+                    quota_used: None,
+                },
+            ],
+            cached_groups: Vec::new(),
+        };
+        save_session_to_path(&path, &session).unwrap();
+
+        let mgr = JimuAccountManager::new();
+        let resolved = mgr.resolve_key_by_id(22).await.expect("resolve image key");
+        assert_eq!(resolved.id, 22);
+        assert_eq!(resolved.name, "image-dedicated");
+        assert_eq!(resolved.key, "sk-jimu-image-secret");
+        assert_eq!(resolved.group_id, Some(9));
+        assert_eq!(resolved.group_name.as_deref(), Some("image-group"));
+        assert_eq!(resolved.platform.as_deref(), Some("gemini"));
+
+        let missing = extract_resolved_jimu_key(None, 999);
+        assert!(missing.is_err());
+
+        let empty_key = StoredJimuKey {
+            id: 33,
+            name: "empty".into(),
+            key: "   ".into(),
+            status: "active".into(),
+            group_id: Some(9),
+            group_name: Some("image-group".into()),
+            platform: None,
+            rate_multiplier: None,
+            quota: None,
+            quota_used: None,
+        };
+        let empty_res = extract_resolved_jimu_key(Some(&empty_key), 33);
+        assert!(empty_res.is_err());
     }
 }

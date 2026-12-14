@@ -1,0 +1,19 @@
+{
+  "version": "1.0.6",
+  "items": [
+    {
+      "type": "new",
+      "zh": "生图 MCP 支持独立指定图像模型与 JiMu 分组密钥，保存即生效",
+      "zh-TW": "生圖 MCP 支援獨立指定圖像模型與 JiMu 分組金鑰，儲存即生效",
+      "ja": "画像生成 MCP でモデルと JiMu グループ鍵を個別指定でき即時反映に対応",
+      "en": "Image MCP now supports dedicated image models and JiMu group keys without restarting Codex"
+    },
+    {
+      "type": "fix",
+      "zh": "适配 macOS Liquid Glass 原生应用图标，修复外圈灰框未铺满问题",
+      "zh-TW": "適配 macOS Liquid Glass 原生應用圖示，修復外圈灰框未鋪滿問題",
+      "ja": "macOS Liquid Glass 向けアプリアイコンを最適化し余白と灰枠表示を修正",
+      "en": "Fixed macOS app icon sizing and added native Liquid Glass Assets.car icon catalog"
+    }
+  ]
+}

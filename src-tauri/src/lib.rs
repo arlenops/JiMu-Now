@@ -2066,6 +2066,9 @@ pub fn run() {
             commands::set_codex_chinese_ui_enabled,
             commands::get_codex_image_enhancement_status,
             commands::set_codex_image_enhancement_enabled,
+            commands::get_codex_image_mcp_config,
+            commands::save_codex_image_mcp_config,
+            commands::fetch_codex_image_models,
             // Copilot OAuth commands (multi-account support)
             commands::copilot_get_models,
             commands::copilot_get_models_for_account,

@@ -780,4 +780,53 @@ export const handlers = [
       });
     },
   ),
+  http.post(`${TAURI_ENDPOINT}/get_codex_image_mcp_config`, () =>
+    success({
+      authSource: "follow_codex",
+      model: "chatgpt-image",
+      defaultModel: "chatgpt-image",
+      jimuKeyId: null,
+      jimuKeyName: null,
+      jimuGroupId: null,
+      jimuGroupName: null,
+      baseUrl: null,
+      apiKeyMasked: null,
+      hasApiKey: false,
+      configPath: "/tmp/.jimu-now/codex-image-mcp.json",
+    }),
+  ),
+  http.post(
+    `${TAURI_ENDPOINT}/save_codex_image_mcp_config`,
+    async ({ request }) => {
+      const { input } = await withJson<{
+        input: {
+          authSource: string;
+          model?: string | null;
+          jimuKeyId?: number | null;
+          baseUrl?: string | null;
+          apiKey?: string | null;
+        };
+      }>(request);
+      const hasCustomKey = Boolean(input.apiKey && input.apiKey.trim());
+      return success({
+        authSource: input.authSource,
+        model: input.model?.trim() || "chatgpt-image",
+        defaultModel: "chatgpt-image",
+        jimuKeyId: input.jimuKeyId ?? null,
+        jimuKeyName: input.jimuKeyId != null ? "jimu-key" : null,
+        jimuGroupId: input.jimuKeyId != null ? 1 : null,
+        jimuGroupName: input.jimuKeyId != null ? "默认分组" : null,
+        baseUrl: input.baseUrl?.trim() || null,
+        apiKeyMasked: hasCustomKey ? "sk-***" : null,
+        hasApiKey: hasCustomKey || input.authSource === "jimu_key",
+        configPath: "/tmp/.jimu-now/codex-image-mcp.json",
+      });
+    },
+  ),
+  http.post(`${TAURI_ENDPOINT}/fetch_codex_image_models`, () =>
+    success([
+      { id: "gpt-image-1", ownedBy: "openai" },
+      { id: "chatgpt-image", ownedBy: "openai" },
+    ]),
+  ),
 ];

@@ -8,8 +8,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::config::{
-    default_output_dir, expand_tilde, is_loopback_url, resolve_image_model, resolve_runtime_config,
-    sanitize_text, sanitize_url_for_error, ImageApiConfig,
+    default_output_dir, expand_tilde, is_loopback_url, resolve_runtime_config, sanitize_text,
+    sanitize_url_for_error, ImageApiConfig,
 };
 
 const API_TIMEOUT: Duration = Duration::from_secs(210);
@@ -84,6 +84,7 @@ pub struct SavedImageFile {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageToolResult {
+    pub model: String,
     pub files: Vec<SavedImageFile>,
     pub revised_prompts: Vec<String>,
     pub instruction: String,
@@ -221,10 +222,9 @@ async fn generate_image_with_config(
     cfg: &ImageApiConfig,
     cwd_override: Option<&Path>,
 ) -> Result<ImageToolResult, String> {
-    let model = resolve_image_model();
     let mut body = serde_json::Map::new();
-    // 始终使用服务端锁定模型，忽略调用方可能传入的 `model`。
-    body.insert("model".to_string(), json!(model));
+    // 始终使用配置/环境变量锁定的模型，忽略调用方可能传入的 `model`。
+    body.insert("model".to_string(), json!(&cfg.model));
     body.insert("prompt".to_string(), json!(opts.prompt));
     if let Some(n) = opts.n {
         body.insert("n".to_string(), json!(n));
@@ -301,11 +301,10 @@ async fn edit_image_with_config(
     cfg: &ImageApiConfig,
     cwd_override: Option<&Path>,
 ) -> Result<ImageToolResult, String> {
-    let model = resolve_image_model();
     let boundary = format!("----jimu-image-{}", uuid::Uuid::new_v4().simple());
     let mut multipart_body = Vec::new();
 
-    push_text_part(&mut multipart_body, &boundary, "model", &model);
+    push_text_part(&mut multipart_body, &boundary, "model", &cfg.model);
     push_text_part(&mut multipart_body, &boundary, "prompt", &opts.prompt);
     if let Some(n) = opts.n {
         push_text_part(&mut multipart_body, &boundary, "n", &n.to_string());
@@ -558,6 +557,7 @@ async fn handle_api_response(
     }
 
     Ok(ImageToolResult {
+        model: cfg.model.clone(),
         files: saved_files,
         revised_prompts,
         instruction: "Images saved locally. Immediately call view_image on each returned file path to inspect and show the image(s) to the user, and report the exact local file path(s).".to_string(),

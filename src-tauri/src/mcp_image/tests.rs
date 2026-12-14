@@ -18,8 +18,9 @@ use super::api::{
     detect_image_format, edit_image, generate_image, resolve_output_target, ImageFormat,
 };
 use super::config::{
-    normalize_base_url, resolve_codex_home_dir, resolve_image_model, resolve_runtime_config,
-    sanitize_text, FIXED_IMAGE_MODEL, LOOPBACK_API_KEY_PLACEHOLDER,
+    normalize_base_url, resolve_codex_home_dir, resolve_codex_live_endpoint, resolve_image_model,
+    resolve_runtime_config, sanitize_text, save_stored_image_mcp_config, ImageAuthSource,
+    StoredImageMcpConfig, FIXED_IMAGE_MODEL, LOOPBACK_API_KEY_PLACEHOLDER,
 };
 use super::protocol::{handle_message, serve_stream, tools_list_value};
 use crate::test_support::{EnvVars, TestHome};
@@ -693,6 +694,199 @@ async fn generate_image_downloads_remote_url_and_honors_jimu_image_model_env() {
 
     let models = captured_models.lock().await;
     assert_eq!(models.as_slice(), &["custom-internal-image-model"]);
+
+    server_handle.abort();
+}
+
+#[tokio::test]
+#[serial]
+async fn stored_image_mcp_config_dynamically_switches_group_key_and_model_without_restart() {
+    let home = TestHome::new();
+    let codex_home = home.path().join(".codex");
+    std::fs::create_dir_all(&codex_home).expect("mkdir codex");
+
+    // Codex config uses a completely different chat key/url to prove dedicated image config wins
+    std::fs::write(
+        codex_home.join("config.toml"),
+        "model_provider = \"chat\"\n[model_providers.chat]\nbase_url = \"http://127.0.0.1:9/v1\"\nexperimental_bearer_token = \"sk-codex-chat-only\"\n",
+    )
+    .expect("write codex config.toml");
+
+    let captured_gens = Arc::new(Mutex::new(Vec::<(Option<String>, String)>::new()));
+    let cap_gens = Arc::clone(&captured_gens);
+    let captured_edits = Arc::new(Mutex::new(Vec::<(Option<String>, String)>::new()));
+    let cap_edits = Arc::clone(&captured_edits);
+
+    let router = Router::new()
+        .route(
+            "/v1/images/generations",
+            post(move |headers: HeaderMap, body: Bytes| {
+                let cap = Arc::clone(&cap_gens);
+                async move {
+                    let auth = headers
+                        .get(axum::http::header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string);
+                    let json_body: Value = serde_json::from_slice(&body).expect("json body");
+                    let model = json_body["model"].as_str().unwrap_or("").to_string();
+                    cap.lock().await.push((auth, model));
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "data": [{ "b64_json": STANDARD.encode(PNG_BYTES) }]
+                        })),
+                    )
+                }
+            }),
+        )
+        .route(
+            "/v1/images/edits",
+            post(move |headers: HeaderMap, body: Bytes| {
+                let cap = Arc::clone(&cap_edits);
+                async move {
+                    let auth = headers
+                        .get(axum::http::header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string);
+                    let body_str = String::from_utf8_lossy(&body).to_string();
+                    cap.lock().await.push((auth, body_str));
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "data": [{ "b64_json": STANDARD.encode(PNG_BYTES) }]
+                        })),
+                    )
+                }
+            }),
+        )
+        .route(
+            "/custom/v1/images/generations",
+            post(|headers: HeaderMap| async move {
+                let auth = headers
+                    .get(axum::http::header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
+                (
+                    StatusCode::UNAUTHORIZED,
+                    format!("Upstream rejected key for auth={auth:?}"),
+                )
+            }),
+        );
+
+    let (addr, server_handle) = spawn_mock_image_server(router).await;
+    let config_file = home.path().join("custom-image-mcp.json");
+    let _env = EnvVars::new()
+        .set("CODEX_HOME", &codex_home)
+        .set("JIMU_IMAGE_CONFIG_PATH", &config_file)
+        .remove("JIMU_IMAGE_MODEL");
+
+    // Ensure FollowCodex still resolves Codex live endpoint cleanly before writing override
+    let (_, codex_url, codex_key, _, _) =
+        resolve_codex_live_endpoint().expect("codex live endpoint");
+    assert_eq!(codex_url, "http://127.0.0.1:9/v1");
+    assert_eq!(codex_key, "sk-codex-chat-only");
+
+    // 1. JimuKey config pointing to dedicated image group + model = gpt-image-1
+    save_stored_image_mcp_config(&StoredImageMcpConfig {
+        auth_source: ImageAuthSource::JimuKey,
+        model: Some("gpt-image-1".into()),
+        jimu_key_id: Some(77),
+        jimu_key_name: Some("img-group".into()),
+        jimu_group_id: Some(9),
+        jimu_group_name: Some("生图分组".into()),
+        base_url: Some(format!("http://{addr}/v1")),
+        api_key: Some("sk-jimu-image-group-secret".into()),
+    })
+    .expect("save jimu config");
+
+    // tools/list must still omit `model` so LLM doesn't hallucinate an incompatible model
+    let tools = tools_list_value();
+    let gen_props = tools["tools"][0]["inputSchema"]["properties"]
+        .as_object()
+        .expect("generate_image props");
+    assert!(!gen_props.contains_key("model"));
+
+    let out1 = home.path().join("img1.png");
+    let res1 = generate_image(&json!({
+        "prompt": "sunflower",
+        "model": "caller-must-be-ignored",
+        "output_path": out1.to_string_lossy()
+    }))
+    .await
+    .expect("generate with gpt-image-1");
+    assert_eq!(res1.model, "gpt-image-1");
+
+    // 2. Dynamically update saved JSON to gpt-image-1.5 + test edit_image (no process restart!)
+    save_stored_image_mcp_config(&StoredImageMcpConfig {
+        auth_source: ImageAuthSource::JimuKey,
+        model: Some("gpt-image-1.5".into()),
+        jimu_key_id: Some(77),
+        jimu_key_name: Some("img-group".into()),
+        jimu_group_id: Some(9),
+        jimu_group_name: Some("生图分组".into()),
+        base_url: Some(format!("http://{addr}/v1")),
+        api_key: Some("sk-jimu-image-group-secret".into()),
+    })
+    .expect("update jimu config");
+
+    let out2 = home.path().join("img2.png");
+    let edit_res = edit_image(&json!({
+        "prompt": "add sunglasses",
+        "images": [res1.files[0].path],
+        "output_path": out2.to_string_lossy()
+    }))
+    .await
+    .expect("edit with gpt-image-1.5");
+    assert_eq!(edit_res.model, "gpt-image-1.5");
+
+    {
+        let gens = captured_gens.lock().await;
+        assert_eq!(gens.len(), 1);
+        assert_eq!(
+            gens[0].0.as_deref(),
+            Some("Bearer sk-jimu-image-group-secret")
+        );
+        assert_eq!(gens[0].1, "gpt-image-1");
+
+        let edits = captured_edits.lock().await;
+        assert_eq!(edits.len(), 1);
+        assert_eq!(
+            edits[0].0.as_deref(),
+            Some("Bearer sk-jimu-image-group-secret")
+        );
+        assert!(edits[0].1.contains("gpt-image-1.5"));
+    }
+
+    // 3. Env JIMU_IMAGE_MODEL still overrides stored model cleanly
+    {
+        let _override_env = EnvVars::new().set("JIMU_IMAGE_MODEL", "env-priority-image-model");
+        let cfg = resolve_runtime_config().expect("runtime cfg with env override");
+        assert_eq!(cfg.model, "env-priority-image-model");
+    }
+
+    // 4. Custom mode + error secret redaction ([REDACTED])
+    save_stored_image_mcp_config(&StoredImageMcpConfig {
+        auth_source: ImageAuthSource::Custom,
+        model: Some("dall-e-3".into()),
+        jimu_key_id: None,
+        jimu_key_name: None,
+        jimu_group_id: None,
+        jimu_group_name: None,
+        base_url: Some(format!("http://{addr}/custom/v1")),
+        api_key: Some("sk-custom-super-secret-888".into()),
+    })
+    .expect("save custom config");
+
+    let err = generate_image(&json!({
+        "prompt": "trigger 401"
+    }))
+    .await
+    .expect_err("custom 401 should fail cleanly");
+    assert!(err.contains("[REDACTED]"), "expected redacted error: {err}");
+    assert!(
+        !err.contains("sk-custom-super-secret-888"),
+        "secret leaked: {err}"
+    );
 
     server_handle.abort();
 }

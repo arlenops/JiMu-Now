@@ -1,16 +1,23 @@
 import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Image, Languages } from "lucide-react";
+import { Image, Languages, SlidersHorizontal } from "lucide-react";
 import { toast } from "@/lib/toast";
-import { codexDesktopApi, type CodexDesktopStatus } from "@/lib/api";
+import {
+  codexDesktopApi,
+  type CodexDesktopStatus,
+  type CodexImageMcpConfigView,
+} from "@/lib/api";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import {
   CODEX_DESKTOP_STATUS_QUERY_KEY,
   CODEX_IMAGE_ENHANCEMENT_STATUS_QUERY_KEY,
+  CODEX_IMAGE_MCP_CONFIG_QUERY_KEY,
   useCodexDesktopStatus,
   useCodexEnhancementsDirty,
 } from "@/components/providers/CodexDesktopControls";
+import { CodexImageMcpConfigDialog } from "@/components/providers/CodexImageMcpConfigDialog";
 
 interface EnhancementCardProps {
   title: string;
@@ -19,7 +26,25 @@ interface EnhancementCardProps {
   pending: boolean;
   icon: ReactNode;
   iconBadgeClassName: string;
+  summary?: ReactNode;
+  actionLabel?: string;
+  onAction?: () => void;
   onToggle: () => void;
+}
+
+function formatImageSourceSummary(cfg?: CodexImageMcpConfigView): string {
+  if (!cfg) return "模型 chatgpt-image · 跟随 Codex 线路";
+  const modelText = `模型 ${cfg.model}`;
+  if (cfg.authSource === "jimu_key") {
+    const keyLabel = cfg.jimuGroupName
+      ? `${cfg.jimuGroupName}${cfg.jimuKeyName ? ` / ${cfg.jimuKeyName}` : ""}`
+      : cfg.jimuKeyName || "已选密钥";
+    return `${modelText} · JiMu ${keyLabel}`;
+  }
+  if (cfg.authSource === "custom") {
+    return `${modelText} · 自定义接口${cfg.baseUrl ? ` (${cfg.baseUrl})` : ""}`;
+  }
+  return `${modelText} · 跟随 Codex 线路`;
 }
 
 function EnhancementCard({
@@ -29,6 +54,9 @@ function EnhancementCard({
   pending,
   icon,
   iconBadgeClassName,
+  summary,
+  actionLabel,
+  onAction,
   onToggle,
 }: EnhancementCardProps) {
   return (
@@ -60,30 +88,50 @@ function EnhancementCard({
         <p className="m-0 mt-1 text-[13px] leading-[1.55] text-fg-2">
           {description}
         </p>
+        {summary && (
+          <div className="mt-2 truncate text-[12px] font-medium text-fg-3">
+            {summary}
+          </div>
+        )}
       </div>
 
-      <button
-        type="button"
-        role="switch"
-        aria-checked={enabled}
-        aria-label={title}
-        disabled={pending}
-        onClick={onToggle}
-        className={cn(
-          "mt-[7px] flex h-[26px] w-[44px] shrink-0 cursor-pointer items-center rounded-full p-[3px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-45",
-          enabled ? "bg-inverse" : "bg-control-off",
+      <div className="mt-[5px] flex shrink-0 items-center gap-2">
+        {actionLabel && onAction && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onAction}
+            className="h-7 gap-1 px-2.5 text-[12px]"
+          >
+            <SlidersHorizontal className="h-3 w-3" />
+            <span>{actionLabel}</span>
+          </Button>
         )}
-      >
-        <span
-          aria-hidden="true"
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-label={title}
+          disabled={pending}
+          onClick={onToggle}
           className={cn(
-            "h-5 w-5 rounded-full shadow-sm transition-transform duration-150",
-            enabled
-              ? "translate-x-[18px] bg-inverse-fg"
-              : "translate-x-0 bg-white",
+            "flex h-[26px] w-[44px] shrink-0 cursor-pointer items-center rounded-full p-[3px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-45",
+            enabled ? "bg-inverse" : "bg-control-off",
           )}
-        />
-      </button>
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              "h-5 w-5 rounded-full shadow-sm transition-transform duration-150",
+              enabled
+                ? "translate-x-[18px] bg-inverse-fg"
+                : "translate-x-0 bg-white",
+            )}
+          />
+        </button>
+      </div>
     </div>
   );
 }
@@ -97,10 +145,16 @@ export function CodexEnhancementsSection() {
     queryFn: () => codexDesktopApi.getImageEnhancementStatus(),
     retry: false,
   });
+  const { data: imageConfig } = useQuery({
+    queryKey: CODEX_IMAGE_MCP_CONFIG_QUERY_KEY,
+    queryFn: () => codexDesktopApi.getImageMcpConfig(),
+    retry: false,
+  });
   const [, setEnhancementsDirty] = useCodexEnhancementsDirty();
 
   const [isTogglingChinese, setIsTogglingChinese] = useState(false);
   const [isTogglingImage, setIsTogglingImage] = useState(false);
+  const [configDialogOpen, setConfigDialogOpen] = useState(false);
 
   const chineseEnabled = Boolean(desktopStatus?.chineseUiEnabled);
   const imageEnabled = Boolean(imageStatus?.enabled);
@@ -196,9 +250,18 @@ export function CodexEnhancementsSection() {
           pending={isTogglingImage}
           icon={<Image className="h-5 w-5" />}
           iconBadgeClassName="bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300"
+          summary={formatImageSourceSummary(imageConfig)}
+          actionLabel="配置"
+          onAction={() => setConfigDialogOpen(true)}
           onToggle={() => void handleToggleImage()}
         />
       </div>
+
+      <CodexImageMcpConfigDialog
+        open={configDialogOpen}
+        onOpenChange={setConfigDialogOpen}
+        initialConfig={imageConfig}
+      />
     </section>
   );
 }

@@ -408,7 +408,7 @@ jobs:
 
   macos-release:
     name: Bundle macOS release
-    runs-on: macos-15
+    runs-on: macos-26
     needs: macos-binary
 
     steps:
@@ -470,17 +470,53 @@ jobs:
           private-key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
-      - name: Write updater config override when signing key is set
-        if: steps.signing-secrets.outputs.tauri == 'true'
+      - name: Compile macOS Liquid Glass icon catalog (Assets.car)
         shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          pkill -x ibtoold || true
+          ICON_OUT="$RUNNER_TEMP/icon-catalog"
+          rm -rf "$ICON_OUT"
+          mkdir -p "$ICON_OUT"
+          xcrun actool src-tauri/icons/AppIcon.icon \
+            --compile "$ICON_OUT" \
+            --app-icon AppIcon \
+            --include-all-app-icons \
+            --enable-on-demand-resources NO \
+            --target-device mac \
+            --minimum-deployment-target 12.0 \
+            --platform macosx \
+            --output-format human-readable-text \
+            --notices --warnings --errors \
+            --output-partial-info-plist "$ICON_OUT/partial.plist" </dev/null
+          test -s "$ICON_OUT/Assets.car"
+          cp "$ICON_OUT/Assets.car" src-tauri/icons/Assets.car
+          ls -lh src-tauri/icons/Assets.car
+          assetutil --info src-tauri/icons/Assets.car | head -n 30
+
+      - name: Write macOS bundle config override
+        shell: bash
+        env:
+          TAURI_UPDATER_ENABLED: ${{ steps.signing-secrets.outputs.tauri }}
         run: |
           node -e '
             const fs = require("fs");
             const path = require("path");
-            const cfg = path.resolve(process.env.RUNNER_TEMP || ".", "tauri-updater-override.json");
-            fs.writeFileSync(cfg, JSON.stringify({ bundle: { createUpdaterArtifacts: true } }) + "\n");
-            fs.appendFileSync(process.env.GITHUB_ENV, "TAURI_UPDATER_CONFIG_PATH=" + cfg + "\n");
-            console.log("Wrote updater config override:", cfg);
+            const bundle = {
+              macOS: {
+                files: {
+                  "Resources/Assets.car": "icons/Assets.car"
+                }
+              }
+            };
+            if (process.env.TAURI_UPDATER_ENABLED === "true") {
+              bundle.createUpdaterArtifacts = true;
+            }
+            const cfg = path.resolve(process.env.RUNNER_TEMP || ".", "tauri-macos-bundle-override.json");
+            fs.writeFileSync(cfg, JSON.stringify({ bundle }, null, 2) + "\n");
+            fs.appendFileSync(process.env.GITHUB_ENV, "TAURI_MACOS_CONFIG_PATH=" + cfg + "\n");
+            console.log("Wrote macOS bundle config override:", cfg);
           '
 
       - name: Import Apple signing certificate
@@ -549,8 +585,8 @@ jobs:
         run: |
           set -euo pipefail
           extra_args=()
-          if [ -n "${TAURI_UPDATER_CONFIG_PATH:-}" ]; then
-            extra_args=(--config "$TAURI_UPDATER_CONFIG_PATH")
+          if [ -n "${TAURI_MACOS_CONFIG_PATH:-}" ]; then
+            extra_args=(--config "$TAURI_MACOS_CONFIG_PATH")
           fi
           max_attempts=3
           for attempt in $(seq 1 "$max_attempts"); do
@@ -583,8 +619,8 @@ jobs:
         run: |
           set -euo pipefail
           extra_args=()
-          if [ -n "${TAURI_UPDATER_CONFIG_PATH:-}" ]; then
-            extra_args=(--config "$TAURI_UPDATER_CONFIG_PATH")
+          if [ -n "${TAURI_MACOS_CONFIG_PATH:-}" ]; then
+            extra_args=(--config "$TAURI_MACOS_CONFIG_PATH")
           fi
           pnpm tauri bundle --target universal-apple-darwin --bundles app "${extra_args[@]}"
 
@@ -611,6 +647,11 @@ jobs:
             echo "❌ No .app found" >&2
             exit 1
           fi
+
+          test -s "$APP_PATH/Contents/Resources/Assets.car"
+          ICON_NAME=$(plutil -extract CFBundleIconName raw "$APP_PATH/Contents/Info.plist")
+          test "$ICON_NAME" = "AppIcon"
+          echo "✅ Verified Assets.car and CFBundleIconName=$ICON_NAME inside $APP_PATH"
 
           if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
             stapler_retry() {

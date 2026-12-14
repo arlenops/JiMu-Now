@@ -753,4 +753,178 @@ describe("CodexDualWorkbench", () => {
       ),
     );
   });
+
+  it("configures dedicated JiMu image-group key and image model without requiring Codex restart", async () => {
+    const user = userEvent.setup();
+    let savedPayloads: Array<{
+      authSource: string;
+      model?: string | null;
+      jimuKeyId?: number | null;
+      baseUrl?: string | null;
+    }> = [];
+    let fetchPayloads: Array<{
+      authSource: string;
+      jimuKeyId?: number | null;
+      baseUrl?: string | null;
+    }> = [];
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/jimu_account_status`, () =>
+        HttpResponse.json({
+          loggedIn: true,
+          user: {
+            id: 1,
+            email: "arlenops@outlook.com",
+            username: "arlenops",
+            balance: 6682.03,
+          },
+          keys: [
+            {
+              id: 101,
+              name: "codex-pro",
+              keyMasked: "sk-883...71a9",
+              status: "active",
+              groupId: 3,
+              groupName: "Codex Dedicated",
+              platform: "openai",
+              rateMultiplier: 0.88,
+            },
+            {
+              id: 202,
+              name: "image-dedicated",
+              keyMasked: "sk-img...9999",
+              status: "active",
+              groupId: 8,
+              groupName: "生图专线",
+              platform: "gemini",
+              rateMultiplier: 1.0,
+            },
+          ],
+          groups: [
+            { id: 3, name: "Codex Dedicated", platform: "openai", rateMultiplier: 0.88 },
+            { id: 8, name: "生图专线", platform: "gemini", rateMultiplier: 1.0 },
+          ],
+          selectedKeyId: 101,
+          appliedKeyId: 101,
+          appliedKeyMasked: "sk-883...71a9",
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/get_codex_desktop_status`, () =>
+        HttpResponse.json({
+          installed: true,
+          running: true,
+          appPath: "/Applications/ChatGPT.app",
+          cdpPort: 9222,
+          chineseUiEnabled: false,
+          chineseAppliedInSession: false,
+          lastError: null,
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/fetch_codex_image_models`, async ({ request }) => {
+        const { input } = (await request.json()) as {
+          input: { authSource: string; jimuKeyId?: number | null; baseUrl?: string | null };
+        };
+        fetchPayloads.push(input);
+        return HttpResponse.json([
+          { id: "gpt-4o", ownedBy: "openai" },
+          { id: "flux-pro-image", ownedBy: "black-forest-labs" },
+          { id: "gpt-image-1.5", ownedBy: "openai" },
+        ]);
+      }),
+      http.post(`${TAURI_ENDPOINT}/save_codex_image_mcp_config`, async ({ request }) => {
+        const { input } = (await request.json()) as {
+          input: {
+            authSource: string;
+            model?: string | null;
+            jimuKeyId?: number | null;
+            baseUrl?: string | null;
+          };
+        };
+        savedPayloads.push(input);
+        return HttpResponse.json({
+          authSource: input.authSource,
+          model: input.model || "chatgpt-image",
+          defaultModel: "chatgpt-image",
+          jimuKeyId: input.jimuKeyId ?? null,
+          jimuKeyName: "image-dedicated",
+          jimuGroupId: 8,
+          jimuGroupName: "生图专线",
+          baseUrl: input.baseUrl ?? "https://api.jimu88.com/v1",
+          apiKeyMasked: "sk-img...9999",
+          hasApiKey: true,
+          configPath: "/tmp/.jimu-now/codex-image-mcp.json",
+        });
+      }),
+    );
+
+    const client = createTestQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CodexDesktopRestartBanner />
+        <CodexDualWorkbench
+          providers={{
+            "jimu-api": makeJimuProvider(),
+            [CODEX_OFFICIAL_PROVIDER_ID]: makeOfficialProvider(),
+          }}
+          currentProviderId="jimu-api"
+          directId="jimu-api"
+          activeMode="direct"
+          appId="codex"
+          onSwitch={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onOpenWebsite={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText("模型 chatgpt-image · 跟随 Codex 线路"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "配置" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("生图 MCP 模型与密钥配置"),
+    ).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("tab", { name: "JiMu 分组密钥" }));
+    const keyTrigger = await within(dialog).findByRole("combobox", {
+      name: "选择 JiMu 分组密钥",
+    });
+    await waitFor(() =>
+      expect(keyTrigger).toHaveTextContent("生图专线"),
+    );
+
+    await user.click(within(dialog).getByRole("button", { name: "拉取模型" }));
+    await waitFor(() => expect(fetchPayloads).toHaveLength(1));
+    expect(fetchPayloads[0]).toMatchObject({
+      authSource: "jimu_key",
+      jimuKeyId: 202,
+      baseUrl: "https://api.jimu88.com/v1",
+    });
+
+    await user.click(
+      await within(dialog).findByRole("button", { name: "flux-pro-image" }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "保存配置" }));
+
+    await waitFor(() => expect(savedPayloads).toHaveLength(1));
+    expect(savedPayloads[0]).toMatchObject({
+      authSource: "jimu_key",
+      model: "flux-pro-image",
+      jimuKeyId: 202,
+      baseUrl: "https://api.jimu88.com/v1",
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(
+      await screen.findByText("模型 flux-pro-image · JiMu 生图专线 / image-dedicated"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("客户端设置已更改，重启 Codex 后生效"),
+    ).not.toBeInTheDocument();
+  });
 });

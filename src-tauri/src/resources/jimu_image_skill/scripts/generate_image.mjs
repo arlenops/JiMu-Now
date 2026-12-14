@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 
 const FIXED_IMAGE_MODEL = "chatgpt-image";
+const IMAGE_MCP_CONFIG_FILENAME = "codex-image-mcp.json";
+const DEFAULT_JIMU_IMAGE_BASE_URL = "https://api.jimu88.com/v1";
 const LOOPBACK_API_KEY_PLACEHOLDER = "jimu-local-proxy";
 const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 
@@ -17,15 +19,70 @@ function expandTilde(raw) {
   return trimmed;
 }
 
+function normalizeOptStr(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed ? trimmed : null;
+}
+
 function resolveCodexHomeDir() {
   const envHome = (process.env.CODEX_HOME || "").trim();
   if (envHome) return path.resolve(expandTilde(envHome));
   return path.join(os.homedir(), ".codex");
 }
 
-function resolveImageModel() {
+function resolveImageConfigPath() {
+  const envCfg = (process.env.JIMU_IMAGE_CONFIG_PATH || "").trim();
+  if (envCfg) return path.resolve(expandTilde(envCfg));
+  const testHome = (process.env.CC_SWITCH_TEST_HOME || "").trim();
+  const baseHome = testHome ? path.resolve(expandTilde(testHome)) : os.homedir();
+  return path.join(baseHome, ".jimu-now", IMAGE_MCP_CONFIG_FILENAME);
+}
+
+function loadStoredImageMcpConfig() {
+  const cfgPath = resolveImageConfigPath();
+  if (!fs.existsSync(cfgPath)) {
+    return { cfgPath, stored: null };
+  }
+  const text = fs.readFileSync(cfgPath, "utf8");
+  if (!text.trim()) {
+    return { cfgPath, stored: null };
+  }
+  try {
+    return { cfgPath, stored: JSON.parse(text) };
+  } catch (err) {
+    throw new Error(`Failed to parse image MCP config '${cfgPath}': ${err?.message || String(err)}`);
+  }
+}
+
+function resolveImageModel(configuredModel = null) {
   const override = (process.env.JIMU_IMAGE_MODEL || "").trim();
-  return override || FIXED_IMAGE_MODEL;
+  if (override) return override;
+  const configured = normalizeOptStr(configuredModel);
+  if (configured) return configured;
+  return FIXED_IMAGE_MODEL;
+}
+
+function pushUrlPasswordSecret(rawUrl, secrets) {
+  try {
+    const parsedRaw = new URL(String(rawUrl || "").trim());
+    if (parsedRaw.password) secrets.push(parsedRaw.password);
+  } catch {
+    // handled in normalizeBaseUrl
+  }
+}
+
+function lookupJimuKeyInSessionFile(configPath, keyId) {
+  try {
+    const sessionPath = path.join(path.dirname(configPath), "jimu-account.json");
+    if (!fs.existsSync(sessionPath)) return null;
+    const raw = JSON.parse(fs.readFileSync(sessionPath, "utf8"));
+    const keys = Array.isArray(raw?.cachedKeys) ? raw.cachedKeys : [];
+    const hit = keys.find((entry) => entry && entry.id === keyId);
+    return normalizeOptStr(hit?.key);
+  } catch {
+    return null;
+  }
 }
 
 function stripTomlComment(line) {
@@ -210,100 +267,147 @@ function sanitizeText(text, secrets) {
 function resolveRuntimeConfig() {
   const codexHome = resolveCodexHomeDir();
   const secrets = [];
-  if (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) {
-    secrets.push(process.env.OPENAI_API_KEY.trim());
-  }
-
-  let parsedToml = { top: {}, modelProviders: {} };
-  const configPath = path.join(codexHome, "config.toml");
-  if (fs.existsSync(configPath)) {
-    const content = fs.readFileSync(configPath, "utf8");
-    parsedToml = parseMinimalCodexToml(content);
-  }
-
-  const activeProviderId = (parsedToml.top.model_provider || "").trim() || null;
-  const providerTbl = activeProviderId
-    ? parsedToml.modelProviders[activeProviderId] || null
-    : null;
-
-  for (const tbl of [providerTbl, parsedToml.top]) {
-    if (!tbl) continue;
-    if (tbl.experimental_bearer_token && tbl.experimental_bearer_token.trim()) {
-      secrets.push(tbl.experimental_bearer_token.trim());
-    }
-    if (tbl.env_key && tbl.env_key.trim()) {
-      const val = (process.env[tbl.env_key.trim()] || "").trim();
-      if (val) secrets.push(val);
-    }
-  }
-
-  let authOpenAiKey = null;
-  const authPath = path.join(codexHome, "auth.json");
-  if (fs.existsSync(authPath)) {
-    try {
-      const authJson = JSON.parse(fs.readFileSync(authPath, "utf8"));
-      if (
-        typeof authJson?.OPENAI_API_KEY === "string" &&
-        authJson.OPENAI_API_KEY.trim()
-      ) {
-        authOpenAiKey = authJson.OPENAI_API_KEY.trim();
-        secrets.push(authOpenAiKey);
-      }
-    } catch {
-      throw new Error("Failed to parse Codex auth.json");
-    }
-  }
-
-  const rawBaseUrl =
-    (providerTbl?.base_url || "").trim() ||
-    (parsedToml.top.base_url || "").trim() ||
-    ((!activeProviderId || activeProviderId === "openai")
-      ? (parsedToml.top.openai_base_url || "").trim()
-      : "") ||
-    (process.env.OPENAI_BASE_URL || "").trim() ||
-    DEFAULT_OPENAI_BASE_URL;
 
   try {
-    const parsedRaw = new URL(rawBaseUrl);
-    if (parsedRaw.password) secrets.push(parsedRaw.password);
-  } catch {
-    // handled in normalizeBaseUrl
+    const { cfgPath, stored } = loadStoredImageMcpConfig();
+    const model = resolveImageModel(stored?.model);
+
+    if (stored && stored.authSource === "jimu_key") {
+      const rawBaseUrl = normalizeOptStr(stored.baseUrl) || DEFAULT_JIMU_IMAGE_BASE_URL;
+      pushUrlPasswordSecret(rawBaseUrl, secrets);
+
+      const resolvedKey =
+        normalizeOptStr(stored.apiKey) ||
+        (Number.isInteger(stored.jimuKeyId)
+          ? lookupJimuKeyInSessionFile(cfgPath, stored.jimuKeyId)
+          : null);
+
+      const { generationsUrl, editsUrl, loopback } = normalizeBaseUrl(rawBaseUrl);
+      const apiKey = resolvedKey || (loopback ? LOOPBACK_API_KEY_PLACEHOLDER : null);
+      if (!apiKey) {
+        throw new Error(
+          "JiMu image key is missing in image MCP configuration; please re-select your image group key in JiMu_Now",
+        );
+      }
+      if (apiKey !== LOOPBACK_API_KEY_PLACEHOLDER) {
+        secrets.push(apiKey);
+      }
+      return { codexHome, generationsUrl, editsUrl, apiKey, model, secrets };
+    }
+
+    if (stored && stored.authSource === "custom") {
+      const configuredKey = normalizeOptStr(stored.apiKey);
+      if (configuredKey) secrets.push(configuredKey);
+
+      const rawBaseUrl = normalizeOptStr(stored.baseUrl);
+      if (!rawBaseUrl) {
+        throw new Error("Custom image Base URL is empty in image MCP configuration");
+      }
+      pushUrlPasswordSecret(rawBaseUrl, secrets);
+
+      const { generationsUrl, editsUrl, loopback } = normalizeBaseUrl(rawBaseUrl);
+      const apiKey = configuredKey || (loopback ? LOOPBACK_API_KEY_PLACEHOLDER : null);
+      if (!apiKey) {
+        throw new Error("Custom image API key is empty in image MCP configuration");
+      }
+      if (apiKey !== LOOPBACK_API_KEY_PLACEHOLDER && !secrets.includes(apiKey)) {
+        secrets.push(apiKey);
+      }
+      return { codexHome, generationsUrl, editsUrl, apiKey, model, secrets };
+    }
+
+    if (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) {
+      secrets.push(process.env.OPENAI_API_KEY.trim());
+    }
+
+    let parsedToml = { top: {}, modelProviders: {} };
+    const configPath = path.join(codexHome, "config.toml");
+    if (fs.existsSync(configPath)) {
+      const content = fs.readFileSync(configPath, "utf8");
+      parsedToml = parseMinimalCodexToml(content);
+    }
+
+    const activeProviderId = (parsedToml.top.model_provider || "").trim() || null;
+    const providerTbl = activeProviderId
+      ? parsedToml.modelProviders[activeProviderId] || null
+      : null;
+
+    for (const tbl of [providerTbl, parsedToml.top]) {
+      if (!tbl) continue;
+      if (tbl.experimental_bearer_token && tbl.experimental_bearer_token.trim()) {
+        secrets.push(tbl.experimental_bearer_token.trim());
+      }
+      if (tbl.env_key && tbl.env_key.trim()) {
+        const val = (process.env[tbl.env_key.trim()] || "").trim();
+        if (val) secrets.push(val);
+      }
+    }
+
+    let authOpenAiKey = null;
+    const authPath = path.join(codexHome, "auth.json");
+    if (fs.existsSync(authPath)) {
+      try {
+        const authJson = JSON.parse(fs.readFileSync(authPath, "utf8"));
+        if (
+          typeof authJson?.OPENAI_API_KEY === "string" &&
+          authJson.OPENAI_API_KEY.trim()
+        ) {
+          authOpenAiKey = authJson.OPENAI_API_KEY.trim();
+          secrets.push(authOpenAiKey);
+        }
+      } catch {
+        throw new Error("Failed to parse Codex auth.json");
+      }
+    }
+
+    const rawBaseUrl =
+      (providerTbl?.base_url || "").trim() ||
+      (parsedToml.top.base_url || "").trim() ||
+      (!activeProviderId || activeProviderId === "openai"
+        ? (parsedToml.top.openai_base_url || "").trim()
+        : "") ||
+      (process.env.OPENAI_BASE_URL || "").trim() ||
+      DEFAULT_OPENAI_BASE_URL;
+
+    pushUrlPasswordSecret(rawBaseUrl, secrets);
+
+    const { generationsUrl, editsUrl, loopback } = normalizeBaseUrl(rawBaseUrl);
+
+    const bearerToken =
+      (providerTbl?.experimental_bearer_token || "").trim() ||
+      (parsedToml.top.experimental_bearer_token || "").trim() ||
+      null;
+
+    const envKeyName =
+      (providerTbl?.env_key || "").trim() ||
+      (parsedToml.top.env_key || "").trim() ||
+      null;
+    const envKeyToken = envKeyName
+      ? (process.env[envKeyName] || "").trim() || null
+      : null;
+
+    const envOpenAiKey = (process.env.OPENAI_API_KEY || "").trim() || null;
+
+    const apiKey =
+      bearerToken ||
+      envKeyToken ||
+      authOpenAiKey ||
+      envOpenAiKey ||
+      (loopback ? LOOPBACK_API_KEY_PLACEHOLDER : null);
+
+    if (!apiKey) {
+      throw new Error(
+        "No API key found in Codex config.toml, auth.json, or OPENAI_API_KEY environment variable",
+      );
+    }
+    if (apiKey !== LOOPBACK_API_KEY_PLACEHOLDER) {
+      secrets.push(apiKey);
+    }
+
+    return { codexHome, generationsUrl, editsUrl, apiKey, model, secrets };
+  } catch (err) {
+    throw new Error(sanitizeText(err?.message || String(err), secrets));
   }
-
-  const { generationsUrl, editsUrl, loopback } = normalizeBaseUrl(rawBaseUrl);
-
-  const bearerToken =
-    (providerTbl?.experimental_bearer_token || "").trim() ||
-    (parsedToml.top.experimental_bearer_token || "").trim() ||
-    null;
-
-  const envKeyName =
-    (providerTbl?.env_key || "").trim() ||
-    (parsedToml.top.env_key || "").trim() ||
-    null;
-  const envKeyToken = envKeyName
-    ? (process.env[envKeyName] || "").trim() || null
-    : null;
-
-  const envOpenAiKey = (process.env.OPENAI_API_KEY || "").trim() || null;
-
-  const apiKey =
-    bearerToken ||
-    envKeyToken ||
-    authOpenAiKey ||
-    envOpenAiKey ||
-    (loopback ? LOOPBACK_API_KEY_PLACEHOLDER : null);
-
-  if (!apiKey) {
-    throw new Error(
-      "No API key found in Codex config.toml, auth.json, or OPENAI_API_KEY environment variable",
-    );
-  }
-  if (apiKey !== LOOPBACK_API_KEY_PLACEHOLDER) {
-    secrets.push(apiKey);
-  }
-
-  return { codexHome, generationsUrl, editsUrl, apiKey, secrets };
 }
 
 function detectImageFormat(buf) {
@@ -598,7 +702,7 @@ async function main() {
     const opts = parseArgs(process.argv.slice(2));
     const cfg = resolveRuntimeConfig();
     secrets = cfg.secrets;
-    const model = resolveImageModel();
+    const model = cfg.model;
 
     let response;
     if (opts.images.length > 0) {
@@ -730,6 +834,7 @@ async function main() {
     console.log(
       JSON.stringify(
         {
+          model,
           files,
           revisedPrompts,
           instruction:

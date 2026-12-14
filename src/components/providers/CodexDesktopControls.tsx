@@ -12,6 +12,9 @@ export const CODEX_DESKTOP_STATUS_QUERY_KEY = ["codex-desktop-status"] as const;
 export const CODEX_IMAGE_ENHANCEMENT_STATUS_QUERY_KEY = [
   "codex-image-enhancement-status",
 ] as const;
+export const CODEX_IMAGE_MCP_CONFIG_QUERY_KEY = [
+  "codex-image-mcp-config",
+] as const;
 
 const CODEX_ENHANCEMENTS_DIRTY_QUERY_KEY = [
   "codex-enhancements-dirty",

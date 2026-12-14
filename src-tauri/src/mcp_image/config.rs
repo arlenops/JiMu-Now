@@ -1,13 +1,49 @@
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-/// 服务端锁定的默认图像模型；可通过 `JIMU_IMAGE_MODEL` 环境变量内部覆盖。
+use serde::{Deserialize, Serialize};
+
+use crate::error::AppError;
+
+/// 服务端锁定的默认图像模型；可通过 `JIMU_IMAGE_MODEL` 环境变量或本地生图配置覆盖。
 pub const FIXED_IMAGE_MODEL: &str = "chatgpt-image";
 
 /// 本地回环代理场景下缺失 API Key 时使用的占位鉴权令牌。
 pub const LOOPBACK_API_KEY_PLACEHOLDER: &str = "jimu-local-proxy";
 
+pub const IMAGE_MCP_CONFIG_FILENAME: &str = "codex-image-mcp.json";
+pub const DEFAULT_JIMU_IMAGE_BASE_URL: &str = "https://api.jimu88.com/v1";
 const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageAuthSource {
+    #[default]
+    FollowCodex,
+    JimuKey,
+    Custom,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredImageMcpConfig {
+    #[serde(default)]
+    pub auth_source: ImageAuthSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jimu_key_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jimu_key_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jimu_group_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jimu_group_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageApiConfig {
@@ -16,19 +52,61 @@ pub struct ImageApiConfig {
     pub generations_url: String,
     pub edits_url: String,
     pub api_key: String,
+    pub model: String,
     pub is_loopback: bool,
     pub secrets: Vec<String>,
 }
 
-/// 解析图像模型：优先使用非空 `JIMU_IMAGE_MODEL` 环境变量，否则固定为 `FIXED_IMAGE_MODEL`。
-pub fn resolve_image_model() -> String {
-    if let Ok(model) = std::env::var("JIMU_IMAGE_MODEL") {
-        let trimmed = model.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_string();
-        }
+/// 解析生图 MCP 独立配置文件路径（优先 `JIMU_IMAGE_CONFIG_PATH`，否则 `~/.jimu-now/codex-image-mcp.json`）。
+pub fn resolve_image_config_path() -> PathBuf {
+    if let Some(raw) = non_empty_env("JIMU_IMAGE_CONFIG_PATH") {
+        return expand_tilde(&raw);
+    }
+    crate::config::get_app_config_dir().join(IMAGE_MCP_CONFIG_FILENAME)
+}
+
+/// 读取 `~/.jimu-now/codex-image-mcp.json`；文件不存在时返回 `Ok(None)`。
+pub fn load_stored_image_mcp_config() -> Result<Option<StoredImageMcpConfig>, String> {
+    let path = resolve_image_config_path();
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("Failed to read image MCP config '{}': {e}", path.display()))?;
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    let parsed: StoredImageMcpConfig = serde_json::from_str(&text)
+        .map_err(|e| format!("Failed to parse image MCP config '{}': {e}", path.display()))?;
+    Ok(Some(parsed))
+}
+
+/// 以私有权限（Unix 0600）原子写入生图 MCP 配置文件。
+pub fn save_stored_image_mcp_config(cfg: &StoredImageMcpConfig) -> Result<(), AppError> {
+    let path = resolve_image_config_path();
+    let bytes =
+        serde_json::to_vec_pretty(cfg).map_err(|source| AppError::JsonSerialize { source })?;
+    crate::config::atomic_write_private(&path, &bytes)
+}
+
+/// 解析图像模型：优先 `JIMU_IMAGE_MODEL` 环境变量，其次配置指定模型，最后回退默认 `FIXED_IMAGE_MODEL`。
+pub fn resolve_image_model_with_override(configured_model: Option<&str>) -> String {
+    if let Some(model) = non_empty_env("JIMU_IMAGE_MODEL") {
+        return model;
+    }
+    if let Some(model) = configured_model.map(str::trim).filter(|s| !s.is_empty()) {
+        return model.to_string();
     }
     FIXED_IMAGE_MODEL.to_string()
+}
+
+/// 解析当前配置或默认图像模型。
+pub fn resolve_image_model() -> String {
+    let configured = load_stored_image_mcp_config()
+        .ok()
+        .flatten()
+        .and_then(|c| c.model);
+    resolve_image_model_with_override(configured.as_deref())
 }
 
 /// 解析 Codex 主目录：优先读取非空 `$CODEX_HOME`，否则回退到 `~/.codex`。
@@ -161,8 +239,48 @@ pub fn normalize_base_url(raw: &str) -> Result<(String, String, String, bool), S
     ))
 }
 
-/// 每次工具调用时动态读取 Codex `config.toml` / `auth.json` 与环境变量。
-pub fn resolve_runtime_config() -> Result<ImageApiConfig, String> {
+fn normalize_opt_str(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn push_url_password_secret(raw_url: &str, secrets: &mut Vec<String>) {
+    if let Ok(parsed_raw) = url::Url::parse(raw_url.trim()) {
+        if let Some(pass) = parsed_raw.password() {
+            if !pass.is_empty() {
+                secrets.push(pass.to_string());
+            }
+        }
+    }
+}
+
+fn lookup_jimu_key_in_session_file(key_id: i64) -> Option<String> {
+    let config_path = resolve_image_config_path();
+    let dir = config_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(crate::config::get_app_config_dir);
+    let session_path = dir.join("jimu-account.json");
+    let content = std::fs::read_to_string(&session_path).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&content).ok()?;
+    let keys = val.get("cachedKeys")?.as_array()?;
+    keys.iter().find_map(|entry| {
+        let id = entry.get("id")?.as_i64()?;
+        if id != key_id {
+            return None;
+        }
+        entry
+            .get("key")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    })
+}
+
+/// 仅从 Codex 本地配置（`$CODEX_HOME/config.toml`、`auth.json`、`OPENAI_API_KEY`）解析请求地址与凭据。
+pub fn resolve_codex_live_endpoint() -> Result<(PathBuf, String, String, bool, Vec<String>), String> {
     let codex_home = resolve_codex_home_dir();
     let mut secrets: Vec<String> = Vec::new();
 
@@ -268,15 +386,9 @@ pub fn resolve_runtime_config() -> Result<ImageApiConfig, String> {
         .or_else(|| non_empty_env("OPENAI_BASE_URL"))
         .unwrap_or_else(|| DEFAULT_OPENAI_BASE_URL.to_string());
 
-    if let Ok(parsed_raw) = url::Url::parse(raw_base_url.trim()) {
-        if let Some(pass) = parsed_raw.password() {
-            if !pass.is_empty() {
-                secrets.push(pass.to_string());
-            }
-        }
-    }
+    push_url_password_secret(&raw_base_url, &mut secrets);
 
-    let (base_url, generations_url, edits_url, is_loopback) =
+    let (_, _, _, is_loopback) =
         normalize_base_url(&raw_base_url).map_err(|e| sanitize_text(&e, &secrets))?;
 
     let env_key_token = active_provider_table
@@ -309,12 +421,102 @@ pub fn resolve_runtime_config() -> Result<ImageApiConfig, String> {
         secrets.push(api_key.clone());
     }
 
+    Ok((codex_home, raw_base_url, api_key, is_loopback, secrets))
+}
+
+/// 每次工具调用时动态读取生图 MCP 独立配置与 Codex `config.toml` / `auth.json` / 环境变量。
+pub fn resolve_runtime_config() -> Result<ImageApiConfig, String> {
+    let stored = load_stored_image_mcp_config()?;
+    let model =
+        resolve_image_model_with_override(stored.as_ref().and_then(|c| c.model.as_deref()));
+
+    if let Some(cfg) = stored {
+        match cfg.auth_source {
+            ImageAuthSource::JimuKey => {
+                let codex_home = resolve_codex_home_dir();
+                let raw_base_url = normalize_opt_str(cfg.base_url.as_deref())
+                    .unwrap_or_else(|| DEFAULT_JIMU_IMAGE_BASE_URL.to_string());
+                let mut secrets = Vec::new();
+                push_url_password_secret(&raw_base_url, &mut secrets);
+
+                let resolved_key = normalize_opt_str(cfg.api_key.as_deref()).or_else(|| {
+                    cfg.jimu_key_id
+                        .and_then(lookup_jimu_key_in_session_file)
+                });
+
+                let (base_url, generations_url, edits_url, is_loopback) =
+                    normalize_base_url(&raw_base_url).map_err(|e| sanitize_text(&e, &secrets))?;
+
+                let api_key = resolved_key
+                    .or_else(|| is_loopback.then(|| LOOPBACK_API_KEY_PLACEHOLDER.to_string()))
+                    .ok_or_else(|| {
+                        "JiMu image key is missing in image MCP configuration; please re-select your image group key in JiMu_Now".to_string()
+                    })?;
+                if api_key != LOOPBACK_API_KEY_PLACEHOLDER {
+                    secrets.push(api_key.clone());
+                }
+
+                return Ok(ImageApiConfig {
+                    codex_home,
+                    base_url,
+                    generations_url,
+                    edits_url,
+                    api_key,
+                    model,
+                    is_loopback,
+                    secrets,
+                });
+            }
+            ImageAuthSource::Custom => {
+                let codex_home = resolve_codex_home_dir();
+                let mut secrets = Vec::new();
+                if let Some(k) = normalize_opt_str(cfg.api_key.as_deref()) {
+                    secrets.push(k);
+                }
+                let raw_base_url = normalize_opt_str(cfg.base_url.as_deref()).ok_or_else(|| {
+                    "Custom image Base URL is empty in image MCP configuration".to_string()
+                })?;
+                push_url_password_secret(&raw_base_url, &mut secrets);
+
+                let (base_url, generations_url, edits_url, is_loopback) =
+                    normalize_base_url(&raw_base_url).map_err(|e| sanitize_text(&e, &secrets))?;
+
+                let api_key = normalize_opt_str(cfg.api_key.as_deref())
+                    .or_else(|| is_loopback.then(|| LOOPBACK_API_KEY_PLACEHOLDER.to_string()))
+                    .ok_or_else(|| {
+                        "Custom image API key is empty in image MCP configuration".to_string()
+                    })?;
+                if api_key != LOOPBACK_API_KEY_PLACEHOLDER && !secrets.contains(&api_key) {
+                    secrets.push(api_key.clone());
+                }
+
+                return Ok(ImageApiConfig {
+                    codex_home,
+                    base_url,
+                    generations_url,
+                    edits_url,
+                    api_key,
+                    model,
+                    is_loopback,
+                    secrets,
+                });
+            }
+            ImageAuthSource::FollowCodex => {}
+        }
+    }
+
+    let (codex_home, raw_base_url, api_key, is_loopback, secrets) =
+        resolve_codex_live_endpoint()?;
+    let (base_url, generations_url, edits_url, _) =
+        normalize_base_url(&raw_base_url).map_err(|e| sanitize_text(&e, &secrets))?;
+
     Ok(ImageApiConfig {
         codex_home,
         base_url,
         generations_url,
         edits_url,
         api_key,
+        model,
         is_loopback,
         secrets,
     })
