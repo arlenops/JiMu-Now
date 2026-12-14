@@ -17,8 +17,8 @@
     },
     {
       "type": "new",
-      "zh": "JiMu-API 卡片改为左密钥、右模型双列快捷切换，并将模型获取与详细编辑移入弹窗",
-      "zh-TW": "JiMu-API 卡片改為左金鑰、右模型雙欄快捷切換，並將模型取得與詳細編輯移入彈窗",
+      "zh": "JiMu-API 卡片改为左密钥右模型双列，模型获取与编辑移入弹窗",
+      "zh-TW": "JiMu-API 卡片改為左金鑰右模型雙欄，模型取得與編輯移入彈窗",
       "ja": "JiMu-API カードを左キー・右モデルの 2 列構成にし、モデル取得・編集をモーダル化",
       "en": "Updated JiMu-API card to a side-by-side API Key & Model layout with popup model management"
     }
