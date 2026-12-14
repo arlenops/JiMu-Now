@@ -829,4 +829,20 @@ export const handlers = [
       { id: "chatgpt-image", ownedBy: "openai" },
     ]),
   ),
+  http.post(`${TAURI_ENDPOINT}/jimu_account_create_key`, async ({ request }) => {
+    const { name, groupId } = await withJson<{
+      name?: string | null;
+      groupId?: number | null;
+    }>(request);
+    return success({
+      id: 999,
+      name: name?.trim() || "JiMu_Now Codex",
+      keyMasked: "sk-new...9999",
+      status: "active",
+      groupId: groupId ?? 1,
+      groupName: groupId != null ? `Group ${groupId}` : "默认分组",
+      platform: "openai",
+      rateMultiplier: 1.0,
+    });
+  }),
 ];

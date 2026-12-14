@@ -6,8 +6,10 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
+  LogOut,
   Pencil,
   Plus,
+  RotateCw,
   Terminal,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,6 +33,14 @@ import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
 import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import { ProviderIconBox } from "@/components/ProviderIconBox";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -67,11 +77,21 @@ function isJimuEndpoint(url?: string): boolean {
   }
 }
 
-function selectPreferredGroups(groups: JimuGroup[]): JimuGroup[] {
+function sortGroupsForCreate(groups: JimuGroup[]): JimuGroup[] {
   const openaiGroups = groups.filter(
     (g) => g.platform.trim().toLowerCase() === "openai",
   );
-  return openaiGroups.length > 0 ? openaiGroups : groups;
+  const otherGroups = groups.filter(
+    (g) => g.platform.trim().toLowerCase() !== "openai",
+  );
+  return [...openaiGroups, ...otherGroups];
+}
+
+function formatGroupOptionLabel(group: JimuGroup): string {
+  const platformText = group.platform ? ` (${group.platform})` : "";
+  const rateText =
+    group.rateMultiplier != null ? ` · ${group.rateMultiplier}×` : "";
+  return `${group.name}${platformText}${rateText}`;
 }
 
 function pickInitialKeyId(
@@ -201,6 +221,12 @@ export function CodexDualWorkbench({
   const [isApplying, setIsApplying] = useState(false);
   const [selectedKeyId, setSelectedKeyId] = useState<number | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
+  const [createKeyDialogOpen, setCreateKeyDialogOpen] = useState(false);
+  const [newKeyName, setNewKeyName] = useState("JiMu_Now Codex");
+  const [createKeyGroupId, setCreateKeyGroupId] = useState<number | null>(null);
+  const [createDialogAction, setCreateDialogAction] = useState<
+    "create" | "apply" | null
+  >(null);
   const [modelsDialogOpen, setModelsDialogOpen] = useState(false);
 
   const { fetchedModels, isFetchingModels, fetchModels } =
@@ -211,8 +237,8 @@ export function CodexDualWorkbench({
     return all.filter((k) => k.status.trim().toLowerCase() === "active");
   }, [jimuStatus?.keys]);
 
-  const preferredGroups = useMemo(
-    () => selectPreferredGroups(jimuStatus?.groups ?? []),
+  const availableGroups = useMemo(
+    () => sortGroupsForCreate(jimuStatus?.groups ?? []),
     [jimuStatus?.groups],
   );
 
@@ -230,27 +256,23 @@ export function CodexDualWorkbench({
   }, [jimuStatus, usableKeys]);
 
   useEffect(() => {
-    if (preferredGroups.length === 0) {
+    if (availableGroups.length === 0) {
       setSelectedGroupId(null);
       return;
     }
     setSelectedGroupId((prev) => {
-      if (prev != null && preferredGroups.some((g) => g.id === prev)) {
+      if (prev != null && availableGroups.some((g) => g.id === prev)) {
         return prev;
       }
-      return preferredGroups[0].id;
+      return availableGroups[0].id;
     });
-  }, [preferredGroups]);
+  }, [availableGroups]);
 
   const effectiveKeyId = selectedKeyId ?? usableKeys[0]?.id ?? null;
   const selectedKey = useMemo(
     () => usableKeys.find((k) => k.id === effectiveKeyId) ?? usableKeys[0],
     [effectiveKeyId, usableKeys],
   );
-  const selectedRateLabel =
-    selectedKey?.rateMultiplier != null
-      ? `${selectedKey.rateMultiplier}×`
-      : "—";
 
   const invalidateJimuAndProviders = async () => {
     await Promise.all([
@@ -324,12 +346,35 @@ export function CodexDualWorkbench({
     }
   };
 
-  const handleCreateKey = async (andApply: boolean) => {
+  const selectedCreateGroup = useMemo(
+    () =>
+      availableGroups.find((g) => g.id === createKeyGroupId) ??
+      availableGroups[0] ??
+      null,
+    [availableGroups, createKeyGroupId],
+  );
+
+  const openCreateKeyDialog = () => {
+    setNewKeyName("JiMu_Now Codex");
+    setCreateKeyGroupId(selectedGroupId ?? availableGroups[0]?.id ?? null);
+    setCreateKeyDialogOpen(true);
+  };
+
+  const handleCreateKey = async (
+    andApply: boolean,
+    options?: { name?: string; groupId?: number | null },
+  ): Promise<boolean> => {
     setIsCreatingKey(true);
+    setCreateDialogAction(andApply ? "apply" : "create");
     try {
+      const resolvedName = options?.name?.trim() || "JiMu_Now Codex";
+      const resolvedGroupId =
+        options && "groupId" in options
+          ? (options.groupId ?? null)
+          : selectedGroupId;
       const created = await jimuAccountApi.createKey(
-        "JiMu_Now Codex",
-        selectedGroupId ?? undefined,
+        resolvedName,
+        resolvedGroupId ?? undefined,
       );
       setSelectedKeyId(created.id);
       if (andApply) {
@@ -338,12 +383,18 @@ export function CodexDualWorkbench({
         await queryClient.invalidateQueries({
           queryKey: ["jimu-account-status"],
         });
-        toast.success(`已新建密钥：${created.name}`, { closeButton: true });
+        toast.success(
+          `已新建密钥：${created.name}${created.groupName ? `（${created.groupName}）` : ""}`,
+          { closeButton: true },
+        );
       }
+      return true;
     } catch (err) {
       toast.error(extractErrorMessage(err) || "创建 JiMu 密钥失败");
+      return false;
     } finally {
       setIsCreatingKey(false);
+      setCreateDialogAction(null);
     }
   };
 
@@ -399,7 +450,7 @@ export function CodexDualWorkbench({
             iconClassName="!h-11 !w-11"
             fallbackClassName="bg-subtle text-fg-1"
           />
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 basis-[210px]">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em] text-fg-1">
                 JiMu-API 中转站
@@ -423,6 +474,71 @@ export function CodexDualWorkbench({
               {JIMU_SITE_URL}
             </button>
           </div>
+
+          {isLoggedIn && jimuStatus?.user && (
+            <div className="flex flex-wrap items-center gap-y-2">
+              <div className="min-w-0 pr-4">
+                <div className="flex items-center gap-1 text-[12px] text-fg-3">
+                  <span>账户</span>
+                  <HoverTip content="退出登录">
+                    <button
+                      type="button"
+                      aria-label="退出登录"
+                      disabled={isLoggingOut}
+                      onClick={() => void handleLogout()}
+                      className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-fg-3 transition-colors hover:bg-subtle hover:text-danger-text disabled:opacity-50"
+                    >
+                      {isLoggingOut ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <LogOut className="h-3 w-3" strokeWidth={2.2} />
+                      )}
+                    </button>
+                  </HoverTip>
+                </div>
+                <div
+                  className="mt-0.5 max-w-[220px] truncate whitespace-nowrap text-[14px] font-medium text-fg-1"
+                  title={
+                    jimuStatus.user.email || jimuStatus.user.username || ""
+                  }
+                >
+                  {jimuStatus.user.email || jimuStatus.user.username}
+                </div>
+              </div>
+
+              <div className="border-l border-border/70 px-4">
+                <div className="flex items-center gap-1 text-[12px] text-fg-3">
+                  <span>余额</span>
+                  <HoverTip content="刷新余额">
+                    <button
+                      type="button"
+                      aria-label="刷新余额"
+                      disabled={isJimuFetching}
+                      onClick={() => void refetchJimuStatus()}
+                      className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1 disabled:opacity-50"
+                    >
+                      <RotateCw
+                        className={
+                          isJimuFetching ? "h-3 w-3 animate-spin" : "h-3 w-3"
+                        }
+                        strokeWidth={2.4}
+                      />
+                    </button>
+                  </HoverTip>
+                </div>
+                <div className="mt-0.5 text-[18px] font-semibold leading-tight tracking-[-0.01em] tabular-nums text-fg-1">
+                  {formatUsdBalance(jimuStatus.user.balance)}
+                </div>
+              </div>
+
+              <div className="border-l border-border/70 pl-4 pr-1">
+                <div className="text-[12px] text-fg-3">今日消耗</div>
+                <div className="mt-0.5 text-[18px] font-semibold leading-tight tracking-[-0.01em] tabular-nums text-fg-1">
+                  {todayCostDisplay}
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="flex shrink-0 items-center gap-1">
             {isJimuActive && jimuProvider && onOpenTerminal && (
@@ -454,63 +570,6 @@ export function CodexDualWorkbench({
 
         {isLoggedIn && jimuStatus?.user ? (
           <>
-            {/* 4 列指标栏 */}
-            <div className="grid grid-cols-2 border-t border-border/70 md:grid-cols-4">
-              <div className="min-w-0 border-b border-r border-border/70 px-6 py-4 md:border-b-0">
-                <div className="text-[12px] text-fg-3">账户</div>
-                <div
-                  className="mt-1.5 truncate text-[14px] font-medium text-fg-1"
-                  title={
-                    jimuStatus.user.email || jimuStatus.user.username || ""
-                  }
-                >
-                  {jimuStatus.user.email || jimuStatus.user.username}
-                </div>
-                <div className="mt-1.5 flex items-center gap-3 text-[12px]">
-                  <button
-                    type="button"
-                    disabled={isJimuFetching}
-                    onClick={() => void refetchJimuStatus()}
-                    className="inline-flex items-center gap-1 text-fg-2 transition-colors hover:text-fg-1 disabled:opacity-50"
-                  >
-                    {isJimuFetching && (
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                    )}
-                    刷新
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isLoggingOut}
-                    onClick={() => void handleLogout()}
-                    className="text-fg-2 transition-colors hover:text-danger-text disabled:opacity-50"
-                  >
-                    {isLoggingOut ? "退出中..." : "退出登录"}
-                  </button>
-                </div>
-              </div>
-
-              <div className="min-w-0 border-b border-border/70 px-6 py-4 md:border-b-0 md:border-r">
-                <div className="text-[12px] text-fg-3">账户余额</div>
-                <div className="mt-1 text-[26px] font-semibold leading-tight tracking-[-0.02em] tabular-nums text-fg-1">
-                  {formatUsdBalance(jimuStatus.user.balance)}
-                </div>
-              </div>
-
-              <div className="min-w-0 border-r border-border/70 px-6 py-4">
-                <div className="text-[12px] text-fg-3">今日消耗</div>
-                <div className="mt-1 text-[26px] font-semibold leading-tight tracking-[-0.02em] tabular-nums text-fg-1">
-                  {todayCostDisplay}
-                </div>
-              </div>
-
-              <div className="min-w-0 px-6 py-4">
-                <div className="text-[12px] text-fg-3">计费倍率</div>
-                <div className="mt-1 text-[26px] font-semibold leading-tight tracking-[-0.02em] tabular-nums text-fg-1">
-                  {selectedRateLabel}
-                </div>
-              </div>
-            </div>
-
             {/* API 密钥 & 模型双列选择区 */}
             <div className="grid grid-cols-1 items-start gap-5 border-t border-border/70 px-6 py-5 md:grid-cols-2">
               <div className="min-w-0">
@@ -529,7 +588,7 @@ export function CodexDualWorkbench({
                       <button
                         type="button"
                         disabled={isCreatingKey || isApplying}
-                        onClick={() => void handleCreateKey(false)}
+                        onClick={openCreateKeyDialog}
                         className="ms-auto inline-flex items-center gap-1 text-[13px] font-medium text-fg-2 transition-colors hover:text-fg-1 disabled:opacity-50"
                       >
                         {isCreatingKey ? (
@@ -565,7 +624,10 @@ export function CodexDualWorkbench({
                                   {selectedKey.keyMasked}
                                 </span>
                                 {selectedKey.rateMultiplier != null && (
-                                  <span className="shrink-0 rounded-[6px] bg-subtle px-2 py-[1px] text-[12px] text-fg-2">
+                                  <span
+                                    title="计费倍率"
+                                    className="shrink-0 rounded-[6px] bg-subtle px-2 py-[1px] text-[12px] text-fg-2"
+                                  >
                                     {selectedKey.rateMultiplier}×
                                   </span>
                                 )}
@@ -592,7 +654,10 @@ export function CodexDualWorkbench({
                                 {item.keyMasked}
                               </span>
                               {item.rateMultiplier != null && (
-                                <span className="rounded-[6px] bg-subtle px-2 py-[1px] text-[12px] text-fg-2">
+                                <span
+                                  title="计费倍率"
+                                  className="rounded-[6px] bg-subtle px-2 py-[1px] text-[12px] text-fg-2"
+                                >
                                   {item.rateMultiplier}×
                                 </span>
                               )}
@@ -616,7 +681,7 @@ export function CodexDualWorkbench({
                     <p className="m-0 text-[13px] text-fg-3">
                       点击下方按钮可自动为你创建专属 Codex 密钥并立即应用生效。
                     </p>
-                    {preferredGroups.length > 1 && (
+                    {availableGroups.length > 0 && (
                       <div className="space-y-1.5">
                         <Label
                           htmlFor="jimu-group-select"
@@ -641,12 +706,9 @@ export function CodexDualWorkbench({
                             <SelectValue placeholder="选择可用分组" />
                           </SelectTrigger>
                           <SelectContent>
-                            {preferredGroups.map((g) => (
+                            {availableGroups.map((g) => (
                               <SelectItem key={g.id} value={String(g.id)}>
-                                {g.name}
-                                {g.rateMultiplier
-                                  ? ` (${g.rateMultiplier}×)`
-                                  : ""}
+                                {formatGroupOptionLabel(g)}
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -1103,6 +1165,122 @@ export function CodexDualWorkbench({
         isFetchingModels={isFetchingModels}
         onFetchModels={fetchModels}
       />
+
+      <Dialog open={createKeyDialogOpen} onOpenChange={setCreateKeyDialogOpen}>
+        <DialogContent className="max-w-md p-0" zIndex="nested">
+          <DialogHeader className="border-b border-border px-6 pb-4 pt-5">
+            <DialogTitle className="flex items-center gap-2 text-[16px]">
+              <KeyRound className="h-4 w-4 text-fg-2" />
+              <span>新建 API 密钥</span>
+            </DialogTitle>
+            <DialogDescription>
+              选择该密钥所属的 JiMu 分组并填写名称，可仅创建或直接应用到 Codex。
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex-auto min-h-0 space-y-4 overflow-y-auto px-6 py-5">
+            <div className="space-y-1.5">
+              <Label htmlFor="jimu-create-key-group">所属分组</Label>
+              {availableGroups.length > 0 ? (
+                <>
+                  <Select
+                    value={
+                      createKeyGroupId != null ? String(createKeyGroupId) : ""
+                    }
+                    onValueChange={(val) => {
+                      const nextId = Number(val);
+                      setCreateKeyGroupId(nextId);
+                      setSelectedGroupId(nextId);
+                    }}
+                  >
+                    <SelectTrigger
+                      id="jimu-create-key-group"
+                      aria-label="新密钥所属分组"
+                    >
+                      <SelectValue placeholder="请选择分组" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {availableGroups.map((g) => (
+                        <SelectItem key={g.id} value={String(g.id)}>
+                          {formatGroupOptionLabel(g)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {selectedCreateGroup?.description?.trim() && (
+                    <p className="m-0 text-[12px] text-fg-3">
+                      {selectedCreateGroup.description.trim()}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <div className="rounded-lg border border-border bg-subtle px-3 py-2 text-[12.5px] text-fg-2">
+                  账号未返回分组列表，将由服务端按默认分组创建。
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="jimu-create-key-name">密钥名称</Label>
+              <Input
+                id="jimu-create-key-name"
+                value={newKeyName}
+                onChange={(e) => setNewKeyName(e.target.value)}
+                placeholder="JiMu_Now Codex"
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="border-t border-border px-6 py-3.5">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isCreatingKey || isApplying}
+              onClick={() => setCreateKeyDialogOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isCreatingKey || isApplying}
+              onClick={() => {
+                void (async () => {
+                  const ok = await handleCreateKey(false, {
+                    name: newKeyName,
+                    groupId: createKeyGroupId,
+                  });
+                  if (ok) setCreateKeyDialogOpen(false);
+                })();
+              }}
+            >
+              {createDialogAction === "create" && (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              )}
+              仅创建
+            </Button>
+            <Button
+              type="button"
+              disabled={isCreatingKey || isApplying}
+              onClick={() => {
+                void (async () => {
+                  const ok = await handleCreateKey(true, {
+                    name: newKeyName,
+                    groupId: createKeyGroupId,
+                  });
+                  if (ok) setCreateKeyDialogOpen(false);
+                })();
+              }}
+              className="bg-inverse text-inverse-fg hover:bg-inverse-hover"
+            >
+              {createDialogAction === "apply" && (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              )}
+              创建并应用
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

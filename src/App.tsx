@@ -139,6 +139,7 @@ import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
 import {
   CodexDesktopHeaderActions,
+  CodexDesktopNotInstalledBanner,
   CodexDesktopRestartBanner,
   CodexDesktopStatusPill,
 } from "@/components/providers/CodexDesktopControls";
@@ -1826,7 +1827,10 @@ function App() {
       <>
         {renderAppPageHeader()}
         {activeApp === "codex" && currentView === "providers" && (
-          <CodexDesktopRestartBanner />
+          <>
+            <CodexDesktopNotInstalledBanner />
+            <CodexDesktopRestartBanner />
+          </>
         )}
         {renderAppSegments()}
         {isOpenClawView && openclawHealthWarnings.length > 0 && (

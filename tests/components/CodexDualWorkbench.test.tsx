@@ -6,9 +6,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { CodexDualWorkbench } from "@/components/providers/CodexDualWorkbench";
 import {
+  CHATGPT_DOWNLOAD_URL_FALLBACK,
+  CHATGPT_DOWNLOAD_URL_MACOS,
+  CHATGPT_DOWNLOAD_URL_WINDOWS,
   CodexDesktopHeaderActions,
+  CodexDesktopNotInstalledBanner,
   CodexDesktopRestartBanner,
   CodexDesktopStatusPill,
+  getChatGptDownloadUrl,
 } from "@/components/providers/CodexDesktopControls";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
@@ -160,7 +165,39 @@ describe("CodexDualWorkbench", () => {
     );
   });
 
-  it("renders stacked JiMu-API card with side-by-side key & model fields, popup-only model dialog, and OpenAI Official section", async () => {
+  it("renders stacked JiMu-API card with inline header metrics, side-by-side key & model fields, popup-only model dialog, and OpenAI Official section", async () => {
+    const user = userEvent.setup();
+    let balance = 6682.03;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/jimu_account_status`, () =>
+        HttpResponse.json({
+          loggedIn: true,
+          user: {
+            id: 1,
+            email: "arlenops@outlook.com",
+            username: "arlenops",
+            balance,
+          },
+          keys: [
+            {
+              id: 101,
+              name: "codex-pro",
+              keyMasked: "sk-883...71a9",
+              status: "active",
+              groupId: 3,
+              groupName: "Codex Dedicated",
+              platform: "openai",
+              rateMultiplier: 0.88,
+            },
+          ],
+          groups: [],
+          selectedKeyId: 101,
+          appliedKeyId: 101,
+          appliedKeyMasked: "sk-883...71a9",
+        }),
+      ),
+    );
+
     renderWorkbench();
 
     const activeSection = screen.getByRole("region", { name: "当前线路" });
@@ -172,11 +209,33 @@ describe("CodexDualWorkbench", () => {
     expect(
       await within(activeSection).findByText("arlenops@outlook.com"),
     ).toBeInTheDocument();
+    expect(within(activeSection).getByText("账户")).toBeInTheDocument();
+    expect(within(activeSection).getByText("余额")).toBeInTheDocument();
+    expect(within(activeSection).getByText("今日消耗")).toBeInTheDocument();
     expect(within(activeSection).getByText("$6,682.03")).toBeInTheDocument();
     expect(within(activeSection).getByText("$32.81")).toBeInTheDocument();
     expect(
-      within(activeSection).getAllByText("0.88×").length,
-    ).toBeGreaterThanOrEqual(2);
+      within(activeSection).queryByText("计费倍率"),
+    ).not.toBeInTheDocument();
+
+    const rateBadges = within(activeSection).getAllByText("0.88×");
+    expect(rateBadges).toHaveLength(1);
+    expect(rateBadges[0]).toHaveAttribute("title", "计费倍率");
+
+    expect(
+      within(activeSection).getByRole("button", { name: "退出登录" }),
+    ).toBeInTheDocument();
+    const refreshBalanceBtn = within(activeSection).getByRole("button", {
+      name: "刷新余额",
+    });
+    expect(refreshBalanceBtn).toBeInTheDocument();
+
+    balance = 6699.5;
+    await user.click(refreshBalanceBtn);
+    expect(
+      await within(activeSection).findByText("$6,699.50"),
+    ).toBeInTheDocument();
+
     expect(within(activeSection).getByText("codex-pro")).toBeInTheDocument();
     expect(
       within(activeSection).getByText("已写入本地并生效"),
@@ -704,9 +763,83 @@ describe("CodexDualWorkbench", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows toast.error when Codex is not installed or launch fails", async () => {
+  it("shows not-installed status pill, 下载 ChatGPT action, and re-detects via banner when Codex is not installed", async () => {
     const user = userEvent.setup();
-    vi.mocked(toast.error).mockClear();
+    let installed = false;
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_codex_desktop_status`, () =>
+        HttpResponse.json({
+          installed,
+          running: false,
+          appPath: installed ? "/Applications/ChatGPT.app" : null,
+          cdpPort: null,
+          chineseUiEnabled: false,
+          chineseAppliedInSession: false,
+          lastError: null,
+        }),
+      ),
+    );
+
+    const client = createTestQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <AppPageHeader
+          variant="app"
+          title="Codex"
+          titleExtra={<CodexDesktopStatusPill />}
+          actions={<CodexDesktopHeaderActions />}
+        />
+        <CodexDesktopNotInstalledBanner />
+      </QueryClientProvider>,
+    );
+
+    const header = document.querySelector("header") as HTMLElement;
+    expect(
+      await within(header).findByText("未安装 ChatGPT"),
+    ).toBeInTheDocument();
+    expect(
+      within(header).getByRole("button", { name: "下载 ChatGPT" }),
+    ).toBeInTheDocument();
+    expect(
+      within(header).queryByRole("button", { name: "一键启动 Codex" }),
+    ).not.toBeInTheDocument();
+
+    const banner = await screen.findByRole("status");
+    expect(
+      within(banner).getByText("这台电脑还没有安装 ChatGPT"),
+    ).toBeInTheDocument();
+    const redetectBtn = within(banner).getByRole("button", {
+      name: "已安装，重新检测",
+    });
+
+    installed = true;
+    await user.click(redetectBtn);
+
+    expect(
+      await within(header).findByText("Codex 未运行"),
+    ).toBeInTheDocument();
+    expect(
+      within(header).getByRole("button", { name: "一键启动 Codex" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("这台电脑还没有安装 ChatGPT"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("opens platform-specific ChatGPT download URL on macOS and Windows", async () => {
+    expect(getChatGptDownloadUrl({ mac: true, windows: false })).toBe(
+      CHATGPT_DOWNLOAD_URL_MACOS,
+    );
+    expect(getChatGptDownloadUrl({ mac: false, windows: true })).toBe(
+      CHATGPT_DOWNLOAD_URL_WINDOWS,
+    );
+    expect(getChatGptDownloadUrl({ mac: false, windows: false })).toBe(
+      CHATGPT_DOWNLOAD_URL_FALLBACK,
+    );
+
+    const user = userEvent.setup();
+    const openedUrls: string[] = [];
 
     server.use(
       http.post(`${TAURI_ENDPOINT}/get_codex_desktop_status`, () =>
@@ -720,15 +853,82 @@ describe("CodexDualWorkbench", () => {
           lastError: null,
         }),
       ),
-      http.post(`${TAURI_ENDPOINT}/launch_codex_desktop`, () =>
+      http.post(`${TAURI_ENDPOINT}/open_external`, async ({ request }) => {
+        const body = (await request.json()) as { url: string };
+        openedUrls.push(body.url);
+        return HttpResponse.json(true);
+      }),
+    );
+
+    const client = createTestQueryClient();
+    const uaSpy = vi.spyOn(window.navigator, "userAgent", "get");
+    const platformSpy = vi.spyOn(window.navigator, "platform", "get");
+
+    try {
+      uaSpy.mockReturnValue(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+      );
+      platformSpy.mockReturnValue("MacIntel");
+
+      render(
+        <QueryClientProvider client={client}>
+          <AppPageHeader
+            variant="app"
+            title="Codex"
+            titleExtra={<CodexDesktopStatusPill />}
+            actions={<CodexDesktopHeaderActions />}
+          />
+        </QueryClientProvider>,
+      );
+
+      const downloadBtn = await screen.findByRole("button", {
+        name: "下载 ChatGPT",
+      });
+      await user.click(downloadBtn);
+
+      uaSpy.mockReturnValue(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+      );
+      platformSpy.mockReturnValue("Win32");
+      await user.click(downloadBtn);
+
+      await waitFor(() =>
+        expect(openedUrls).toEqual([
+          CHATGPT_DOWNLOAD_URL_MACOS,
+          CHATGPT_DOWNLOAD_URL_WINDOWS,
+        ]),
+      );
+    } finally {
+      uaSpy.mockRestore();
+      platformSpy.mockRestore();
+    }
+  });
+
+  it("shows toast.error when Codex launch fails", async () => {
+    const user = userEvent.setup();
+    vi.mocked(toast.error).mockClear();
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_codex_desktop_status`, () =>
         HttpResponse.json({
-          installed: false,
+          installed: true,
           running: false,
-          appPath: null,
+          appPath: "/Applications/ChatGPT.app",
           cdpPort: null,
           chineseUiEnabled: false,
           chineseAppliedInSession: false,
-          lastError: "未找到官方 Codex 客户端",
+          lastError: null,
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/launch_codex_desktop`, () =>
+        HttpResponse.json({
+          installed: true,
+          running: false,
+          appPath: "/Applications/ChatGPT.app",
+          cdpPort: null,
+          chineseUiEnabled: false,
+          chineseAppliedInSession: false,
+          lastError: "启动官方 Codex 客户端失败",
         }),
       ),
     );
@@ -745,10 +945,13 @@ describe("CodexDualWorkbench", () => {
       </QueryClientProvider>,
     );
 
-    await user.click(screen.getByRole("button", { name: "一键启动 Codex" }));
+    const launchBtn = await screen.findByRole("button", {
+      name: "一键启动 Codex",
+    });
+    await user.click(launchBtn);
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        "未找到官方 Codex 客户端",
+        "启动官方 Codex 客户端失败",
         expect.objectContaining({ closeButton: true }),
       ),
     );
@@ -926,5 +1129,138 @@ describe("CodexDualWorkbench", () => {
     expect(
       screen.queryByText("客户端设置已更改，重启 Codex 后生效"),
     ).not.toBeInTheDocument();
+  });
+
+  it("opens 新建 API 密钥 dialog to pick any group and custom key name before creating or applying", async () => {
+    const user = userEvent.setup();
+    vi.mocked(toast.success).mockClear();
+    const createPayloads: Array<{ name?: string | null; groupId?: number | null }> = [];
+    const upsertPayloads: Array<{ keyId: number; model?: string | null }> = [];
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/jimu_account_status`, () =>
+        HttpResponse.json({
+          loggedIn: true,
+          user: {
+            id: 1,
+            email: "arlenops@outlook.com",
+            username: "arlenops",
+            balance: 6682.03,
+          },
+          keys: [
+            {
+              id: 101,
+              name: "codex-pro",
+              keyMasked: "sk-883...71a9",
+              status: "active",
+              groupId: 3,
+              groupName: "Codex Dedicated",
+              platform: "openai",
+              rateMultiplier: 0.88,
+            },
+          ],
+          groups: [
+            {
+              id: 8,
+              name: "生图专线",
+              platform: "gemini",
+              rateMultiplier: 1.0,
+              description: "专门用于生图模型的独立分组",
+            },
+            {
+              id: 3,
+              name: "Codex Dedicated",
+              platform: "openai",
+              rateMultiplier: 0.88,
+            },
+          ],
+          selectedKeyId: 101,
+          appliedKeyId: 101,
+          appliedKeyMasked: "sk-883...71a9",
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/jimu_account_create_key`, async ({ request }) => {
+        const body = (await request.json()) as {
+          name?: string | null;
+          groupId?: number | null;
+        };
+        createPayloads.push(body);
+        const createdId = createPayloads.length === 1 ? 303 : 304;
+        return HttpResponse.json({
+          id: createdId,
+          name: body.name || "JiMu_Now Codex",
+          keyMasked: `sk-new...${createdId}`,
+          status: "active",
+          groupId: body.groupId ?? 3,
+          groupName: body.groupId === 8 ? "生图专线" : "Codex Dedicated",
+          platform: body.groupId === 8 ? "gemini" : "openai",
+          rateMultiplier: body.groupId === 8 ? 1.0 : 0.88,
+        });
+      }),
+      http.post(`${TAURI_ENDPOINT}/jimu_account_upsert_provider`, async ({ request }) => {
+        const body = (await request.json()) as {
+          keyId: number;
+          model?: string | null;
+        };
+        upsertPayloads.push(body);
+        return HttpResponse.json(makeJimuProvider());
+      }),
+    );
+
+    renderWorkbench();
+    const activeSection = screen.getByRole("region", { name: "当前线路" });
+    await within(activeSection).findByText("codex-pro");
+
+    // 点击「新建密钥」打开弹窗，而非直接创建
+    await user.click(within(activeSection).getByRole("button", { name: "新建密钥" }));
+    expect(createPayloads).toHaveLength(0);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("新建 API 密钥")).toBeInTheDocument();
+
+    // 默认优先定位 openai 分组，同时下拉中包含非 openai 的「生图专线」
+    const groupTrigger = within(dialog).getByRole("combobox", {
+      name: "新密钥所属分组",
+    });
+    expect(groupTrigger).toHaveTextContent("Codex Dedicated");
+    await user.click(groupTrigger);
+    await user.click(
+      await screen.findByRole("option", { name: /生图专线/ }),
+    );
+    expect(
+      await within(dialog).findByText("专门用于生图模型的独立分组"),
+    ).toBeInTheDocument();
+
+    const nameInput = within(dialog).getByLabelText("密钥名称");
+    await user.clear(nameInput);
+    await user.type(nameInput, "生图专用 Key");
+
+    await user.click(within(dialog).getByRole("button", { name: "仅创建" }));
+
+    await waitFor(() => expect(createPayloads).toHaveLength(1));
+    expect(createPayloads[0]).toEqual({ name: "生图专用 Key", groupId: 8 });
+    expect(upsertPayloads).toHaveLength(0);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(toast.success).toHaveBeenCalledWith(
+      "已新建密钥：生图专用 Key（生图专线）",
+      expect.objectContaining({ closeButton: true }),
+    );
+
+    // 再次打开弹窗并点击「创建并应用」
+    await user.click(within(activeSection).getByRole("button", { name: "新建密钥" }));
+    const secondDialog = await screen.findByRole("dialog");
+    await user.click(
+      within(secondDialog).getByRole("button", { name: "创建并应用" }),
+    );
+
+    await waitFor(() => expect(createPayloads).toHaveLength(2));
+    expect(createPayloads[1]).toEqual({ name: "JiMu_Now Codex", groupId: 8 });
+    await waitFor(() => expect(upsertPayloads).toHaveLength(1));
+    expect(upsertPayloads[0].keyId).toBe(304);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
   });
 });

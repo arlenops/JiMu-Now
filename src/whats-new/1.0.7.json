@@ -1,0 +1,26 @@
+{
+  "version": "1.0.7",
+  "items": [
+    {
+      "type": "new",
+      "zh": "新建 JiMu 密钥支持弹窗自选分组与自定义名称",
+      "zh-TW": "新建 JiMu 金鑰支援彈窗自選分組與自訂名稱",
+      "ja": "JiMu API キー作成時にグループ選択と名称設定ダイアログに対応",
+      "en": "Added group selector and custom name dialog when creating new JiMu API keys"
+    },
+    {
+      "type": "new",
+      "zh": "未安装 ChatGPT 时新增引导横幅并按系统跳转官方下载",
+      "zh-TW": "未安裝 ChatGPT 時新增引導橫幅並按系統跳轉官方下載",
+      "ja": "ChatGPT 未導入時の案内バナーと OS 別ダウンロード遷移を追加",
+      "en": "Added missing ChatGPT banner with OS-aware download links and re-detection"
+    },
+    {
+      "type": "improve",
+      "zh": "将账户、余额与今日消耗上移至顶栏并精简倍率展示",
+      "zh-TW": "將帳戶、餘額與今日消耗上移至頂欄並精簡倍率顯示",
+      "ja": "アカウント・残高・本日の消費をヘッダーへ移設し倍率表示を整理",
+      "en": "Moved account, balance, and daily spend into card header for a cleaner layout"
+    }
+  ]
+}
