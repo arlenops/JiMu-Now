@@ -1,0 +1,26 @@
+{
+  "version": "1.0.8",
+  "items": [
+    {
+      "type": "new",
+      "zh": "支持在客户端内直接注册 JiMu 账号并自动登录",
+      "zh-TW": "支援在用戶端內直接註冊 JiMu 帳號並自動登入",
+      "ja": "アプリ内での JiMu アカウント新規登録と自動ログインに対応",
+      "en": "Added in-app JiMu account registration with verification code and auto-login"
+    },
+    {
+      "type": "new",
+      "zh": "新增在线余额充值弹窗，支持支付宝扫码与实时到账查询",
+      "zh-TW": "新增線上餘額儲值彈窗，支援支付寶掃碼與即時到帳查詢",
+      "ja": "Alipay QR 決済に対応したアプリ内残高チャージ機能を追加",
+      "en": "Added in-app online balance recharge with Alipay QR payment and status polling"
+    },
+    {
+      "type": "improve",
+      "zh": "默认开启自动下载更新并精简关于页外部链接",
+      "zh-TW": "預設開啟自動下載更新並精簡關於頁外部連結",
+      "ja": "自動アップデートをデフォルト有効化し、バージョン情報画面を整理",
+      "en": "Enabled automatic update downloads by default and streamlined the About page"
+    }
+  ]
+}

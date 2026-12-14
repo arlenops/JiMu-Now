@@ -517,6 +517,113 @@ export const handlers = [
       appliedKeyMasked: null,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/jimu_account_public_settings`, () =>
+    success({
+      registrationEnabled: true,
+      emailVerifyEnabled: true,
+      registrationEmailSuffixWhitelist: ["@qq.com"],
+      invitationCodeEnabled: false,
+      promoCodeEnabled: false,
+      requiresCaptcha: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/jimu_account_send_verify_code`, () =>
+    success({
+      message: "验证码已发送",
+      countdown: 60,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/jimu_account_register`, async ({ request }) => {
+    const body = await withJson<{ email: string }>(request);
+    return success({
+      loggedIn: true,
+      user: {
+        id: 2,
+        email: body.email,
+        username: body.email.split("@")[0] || "user",
+        balance: 0,
+      },
+      keys: [],
+      groups: [],
+      selectedKeyId: null,
+      appliedKeyId: null,
+      appliedKeyMasked: null,
+    });
+  }),
+  http.post(`${TAURI_ENDPOINT}/jimu_account_payment_checkout_info`, () =>
+    success({
+      balanceDisabled: false,
+      methods: [
+        {
+          type: "alipay",
+          displayName: "支付宝",
+          available: true,
+          feeRate: 0,
+          singleMin: 1,
+          singleMax: 5000,
+          currency: "CNY",
+        },
+      ],
+      globalMin: 1,
+      globalMax: 5000,
+      balanceRechargeMultiplier: 1,
+      rechargeFeeRate: 0,
+      rechargeBonusMode: "bonus",
+      rechargeBonusNotice: "",
+      rechargeBonusTiers: [],
+      alipayForceQrcode: true,
+      helpText: "",
+    }),
+  ),
+  http.post(
+    `${TAURI_ENDPOINT}/jimu_account_create_payment_order`,
+    async ({ request }) => {
+      const body = await withJson<{ amount: number; paymentType: string }>(
+        request,
+      );
+      return success({
+        orderId: 9001,
+        outTradeNo: "JM_TEST_9001",
+        amount: body.amount,
+        payAmount: body.amount,
+        currency: "CNY",
+        status: "PENDING",
+        paymentType: body.paymentType,
+        paymentMode: "qrcode",
+        qrCode: "https://qr.alipay.com/bax9001",
+        payUrl: null,
+        expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+        requiresHostedWeb: false,
+      });
+    },
+  ),
+  http.post(`${TAURI_ENDPOINT}/jimu_account_get_payment_order`, () =>
+    success({
+      id: 9001,
+      outTradeNo: "JM_TEST_9001",
+      status: "PENDING",
+      amount: 50,
+      payAmount: 50,
+      bonusAmount: 0,
+      currency: "CNY",
+      expiresAt: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/jimu_account_verify_payment_order`, () =>
+    success({
+      id: 9001,
+      outTradeNo: "JM_TEST_9001",
+      status: "COMPLETED",
+      amount: 50,
+      payAmount: 50,
+      bonusAmount: 0,
+      currency: "CNY",
+      expiresAt: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/jimu_account_cancel_payment_order`, () =>
+    success(null),
+  ),
   http.post(`${TAURI_ENDPOINT}/auth_get_status`, async ({ request }) => {
     const { authProvider } = await withJson<{ authProvider: string }>(request);
     return success({

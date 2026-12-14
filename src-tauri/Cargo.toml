@@ -1,10 +1,9 @@
 [package]
 name = "jimu-now"
-version = "1.0.7"
+version = "1.0.8"
 description = "JiMu_Now - Codex Provider Assistant"
 authors = ["JiMu_Now"]
 license = "MIT"
-repository = "https://github.com/arlenops/JiMu-Now"
 edition = "2021"
 rust-version = "1.85.0"
 

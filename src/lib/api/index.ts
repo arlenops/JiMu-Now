@@ -27,6 +27,14 @@ export type {
   JimuApiKeySummary,
   JimuGroup,
   JimuLoginResult,
+  JimuPaymentCheckoutInfo,
+  JimuPaymentMethod,
+  JimuPaymentOrder,
+  JimuPaymentOrderStatus,
+  JimuPublicSettings,
+  JimuRechargeBonusTier,
+  JimuRegisterParams,
+  JimuSendVerifyCodeResult,
   JimuUser,
 } from "./jimuAccount";
 export type { ProviderSwitchEvent } from "./providers";

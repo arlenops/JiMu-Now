@@ -4157,7 +4157,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "JiMu_Now güncellemeleri denetlenemedi",
-      "description": "JiMu_Now başlangıçta yeni sürüm olup olmadığını github.com/arlenops/JiMu-Now'ya (yedek olarak github.com'a) sorar; bu sefer başarısız oldu: {{detail}}. Diğer özellikler etkilenmez; ağınız ya da güvenlik duvarınız bunu engelliyorsa yok sayabilirsiniz."
+      "description": "JiMu_Now başlangıçta yeni sürüm olup olmadığını r2.jimu88.com'a sorar; bu sefer başarısız oldu: {{detail}}. Diğer özellikler etkilenmez; ağınız ya da güvenlik duvarınız bunu engelliyorsa yok sayabilirsiniz."
     },
     "modelsDevSyncFailed": {
       "title": "Model fiyatları eşitlenemedi",

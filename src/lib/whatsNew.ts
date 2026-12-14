@@ -88,11 +88,10 @@ export function resolveWhatsNewLanguage(language: string): WhatsNewLanguage {
     : "en";
 }
 
-/** 发布更新日志：指向 GitHub Releases */
+/** 官方主页链接（不再暴露仓库地址） */
 export function changelogUrl(
   _language: WhatsNewLanguage,
-  version?: string,
+  _version?: string,
 ): string {
-  const base = "https://github.com/arlenops/JiMu-Now/releases";
-  return version ? `${base}/tag/v${version}` : base;
+  return "https://api.jimu88.com";
 }

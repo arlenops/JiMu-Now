@@ -223,7 +223,7 @@ describe("WhatsNewNotice", () => {
     expect(await screen.findByText("whatsNew.updatedTo")).toBeInTheDocument();
   });
 
-  it("collapses older versions and opens the changelog list", async () => {
+  it("collapses older versions and omits external GitHub release links", async () => {
     mocks.settings!.whatsNewSeenVersion = "4.0.0";
     mocks.entries = [
       entry("4.0.4", "第四版"),
@@ -239,17 +239,15 @@ describe("WhatsNewNotice", () => {
     );
     expect(screen.getByText("v4.0.1")).toBeInTheDocument();
 
-    fireEvent.click(
-      screen.getAllByRole("button", { name: "whatsNew.versionDetails" })[0],
-    );
-    expect(mocks.openExternal).toHaveBeenCalledWith(
-      "https://ccswitch.io/zh/changelog/4.0.4",
-    );
+    expect(
+      screen.queryByRole("button", { name: "whatsNew.versionDetails" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "whatsNew.viewFull" }),
+    ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "whatsNew.viewFull" }));
-    expect(mocks.openExternal).toHaveBeenLastCalledWith(
-      "https://ccswitch.io/zh/changelog",
-    );
+    fireEvent.click(screen.getByRole("button", { name: "whatsNew.confirm" }));
+    expect(mocks.openExternal).not.toHaveBeenCalled();
     await waitFor(() => expect(title()).not.toBeInTheDocument());
     expect(mocks.save).toHaveBeenCalledWith(
       expect.objectContaining({ whatsNewSeenVersion: "4.0.4" }),

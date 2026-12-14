@@ -688,7 +688,7 @@ export function SettingsPage({
         return (
           <AboutSection
             isPortable={isPortable}
-            autoUpdateEnabled={settings?.autoUpdateEnabled ?? false}
+            autoUpdateEnabled={settings?.autoUpdateEnabled ?? true}
             onAutoSave={handleAutoSave}
           />
         );

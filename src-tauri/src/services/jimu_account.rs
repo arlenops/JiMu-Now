@@ -107,6 +107,90 @@ pub struct JimuLoginResult {
     pub status: Option<JimuAccountStatus>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct JimuPublicSettings {
+    pub registration_enabled: bool,
+    pub email_verify_enabled: bool,
+    pub registration_email_suffix_whitelist: Vec<String>,
+    pub invitation_code_enabled: bool,
+    pub promo_code_enabled: bool,
+    pub requires_captcha: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct JimuSendVerifyCodeResult {
+    pub message: Option<String>,
+    pub countdown: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct JimuPaymentMethod {
+    #[serde(rename = "type")]
+    pub method_type: String,
+    pub display_name: String,
+    pub available: bool,
+    pub fee_rate: f64,
+    pub single_min: f64,
+    pub single_max: f64,
+    pub currency: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct JimuRechargeBonusTier {
+    pub min_amount: f64,
+    pub bonus_percent: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct JimuPaymentCheckoutInfo {
+    pub balance_disabled: bool,
+    pub methods: Vec<JimuPaymentMethod>,
+    pub global_min: f64,
+    pub global_max: f64,
+    pub balance_recharge_multiplier: f64,
+    pub recharge_fee_rate: f64,
+    pub recharge_bonus_mode: String,
+    pub recharge_bonus_notice: String,
+    pub recharge_bonus_tiers: Vec<JimuRechargeBonusTier>,
+    pub alipay_force_qrcode: bool,
+    pub help_text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct JimuPaymentOrder {
+    pub order_id: i64,
+    pub out_trade_no: Option<String>,
+    pub amount: f64,
+    pub pay_amount: Option<f64>,
+    pub currency: String,
+    pub status: String,
+    pub payment_type: String,
+    pub payment_mode: String,
+    pub qr_code: Option<String>,
+    pub pay_url: Option<String>,
+    pub expires_at: Option<String>,
+    pub requires_hosted_web: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct JimuPaymentOrderStatus {
+    pub id: i64,
+    pub out_trade_no: Option<String>,
+    pub status: String,
+    pub amount: f64,
+    pub pay_amount: Option<f64>,
+    pub bonus_amount: Option<f64>,
+    pub currency: String,
+    pub expires_at: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct StoredJimuKey {
@@ -177,6 +261,147 @@ struct RemoteAuthPayload {
     expires_in: Option<i64>,
     #[serde(default)]
     user: Option<RemoteUser>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RemotePublicSettings {
+    #[serde(default)]
+    registration_enabled: bool,
+    #[serde(default)]
+    email_verify_enabled: bool,
+    #[serde(default)]
+    registration_email_suffix_whitelist: Vec<String>,
+    #[serde(default)]
+    invitation_code_enabled: bool,
+    #[serde(default)]
+    promo_code_enabled: bool,
+    #[serde(default)]
+    turnstile_enabled: bool,
+    #[serde(default)]
+    tencent_captcha_enabled: bool,
+    #[serde(default)]
+    aliyun_captcha_enabled: bool,
+}
+
+impl From<RemotePublicSettings> for JimuPublicSettings {
+    fn from(value: RemotePublicSettings) -> Self {
+        Self {
+            registration_enabled: value.registration_enabled,
+            email_verify_enabled: value.email_verify_enabled,
+            registration_email_suffix_whitelist: value.registration_email_suffix_whitelist,
+            invitation_code_enabled: value.invitation_code_enabled,
+            promo_code_enabled: value.promo_code_enabled,
+            requires_captcha: value.turnstile_enabled
+                || value.tencent_captcha_enabled
+                || value.aliyun_captcha_enabled,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RemoteSendVerifyCodePayload {
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    countdown: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RemotePaymentMethodEntry {
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    available: Option<bool>,
+    #[serde(default)]
+    fee_rate: Option<f64>,
+    #[serde(default)]
+    single_min: Option<f64>,
+    #[serde(default)]
+    single_max: Option<f64>,
+    #[serde(default)]
+    currency: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RemoteRechargeBonusTier {
+    #[serde(default)]
+    min_amount: Option<f64>,
+    #[serde(default)]
+    bonus_percent: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RemoteCheckoutInfo {
+    #[serde(default)]
+    balance_disabled: bool,
+    #[serde(default)]
+    methods: std::collections::HashMap<String, RemotePaymentMethodEntry>,
+    #[serde(default)]
+    global_min: f64,
+    #[serde(default)]
+    global_max: f64,
+    #[serde(default)]
+    balance_recharge_multiplier: Option<f64>,
+    #[serde(default)]
+    recharge_fee_rate: f64,
+    #[serde(default)]
+    recharge_bonus_mode: Option<String>,
+    #[serde(default)]
+    recharge_bonus_notice: Option<String>,
+    #[serde(default)]
+    recharge_bonus_tiers: Vec<RemoteRechargeBonusTier>,
+    #[serde(default)]
+    alipay_force_qrcode: bool,
+    #[serde(default)]
+    help_text: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RemoteCreateOrderPayload {
+    #[serde(default, alias = "id")]
+    order_id: i64,
+    #[serde(default)]
+    out_trade_no: Option<String>,
+    #[serde(default)]
+    amount: f64,
+    #[serde(default)]
+    pay_amount: Option<f64>,
+    #[serde(default)]
+    currency: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    payment_type: Option<String>,
+    #[serde(default)]
+    payment_mode: Option<String>,
+    #[serde(default)]
+    qr_code: Option<String>,
+    #[serde(default)]
+    pay_url: Option<String>,
+    #[serde(default)]
+    expires_at: Option<String>,
+    #[serde(default)]
+    client_secret: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RemoteOrderStatusPayload {
+    #[serde(default, alias = "order_id")]
+    id: i64,
+    #[serde(default)]
+    out_trade_no: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    amount: f64,
+    #[serde(default)]
+    pay_amount: Option<f64>,
+    #[serde(default)]
+    bonus_amount: Option<f64>,
+    #[serde(default)]
+    currency: Option<String>,
+    #[serde(default)]
+    expires_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -429,6 +654,62 @@ impl JimuAccountManager {
         build_status_from_session(state, &session).await
     }
 
+    /// 获取 JiMu-API 公开注册配置（是否开放注册、邮箱白名单、是否需要验证码/邀请码/人机校验）。
+    pub async fn get_public_settings(&self) -> Result<JimuPublicSettings, AppError> {
+        let remote: RemotePublicSettings = request_json(
+            reqwest::Method::GET,
+            &format!("{JIMU_API_BASE}/settings/public"),
+            None,
+            None,
+        )
+        .await?;
+        Ok(remote.into())
+    }
+
+    /// 发送 JiMu-API 注册邮箱验证码。
+    pub async fn send_verify_code(&self, email: &str) -> Result<JimuSendVerifyCodeResult, AppError> {
+        let email = validate_register_email(email)?;
+        let payload: Option<RemoteSendVerifyCodePayload> = request_json(
+            reqwest::Method::POST,
+            &format!("{JIMU_API_BASE}/auth/send-verify-code"),
+            None,
+            Some(json!({ "email": email })),
+        )
+        .await?;
+        Ok(parse_send_verify_code_result(payload))
+    }
+
+    /// 注册 JiMu-API 新账号并在成功后自动保存登录态。
+    pub async fn register(
+        &self,
+        state: &AppState,
+        email: &str,
+        password: &str,
+        verify_code: Option<&str>,
+        invitation_code: Option<&str>,
+        promo_code: Option<&str>,
+    ) -> Result<JimuAccountStatus, AppError> {
+        let body =
+            build_register_request_body(email, password, verify_code, invitation_code, promo_code)?;
+
+        let _guard = self.op_lock.lock().await;
+        let payload: RemoteAuthPayload = request_json(
+            reqwest::Method::POST,
+            &format!("{JIMU_API_BASE}/auth/register"),
+            None,
+            Some(body),
+        )
+        .await?;
+
+        let path = default_session_path();
+        let mut session = session_from_auth_payload(payload)?;
+        save_session_to_path(&path, &session)?;
+        if let Err(err) = sync_remote_session(&path, &mut session).await {
+            log::warn!("JiMu 注册后首次同步密钥失败，已保留登录状态: {err}");
+        }
+        build_status_from_session(state, &session).await
+    }
+
     /// 退出 JiMu-API 登录并删除本地会话文件。
     pub async fn logout(&self) -> Result<(), AppError> {
         let _guard = self.op_lock.lock().await;
@@ -445,6 +726,118 @@ impl JimuAccountManager {
             }
         }
         clear_session_at_path(&path)
+    }
+
+    /// 读取 JiMu-API 在线充值通道、限额、汇率与满赠规则。
+    pub async fn get_payment_checkout_info(&self) -> Result<JimuPaymentCheckoutInfo, AppError> {
+        let _guard = self.op_lock.lock().await;
+        let path = default_session_path();
+        let mut session = require_session(&path)?;
+        let remote: RemoteCheckoutInfo = authorized_request_json(
+            &path,
+            &mut session,
+            reqwest::Method::GET,
+            &format!("{JIMU_API_BASE}/payment/checkout-info"),
+            None,
+        )
+        .await?;
+        Ok(normalize_checkout_info(remote))
+    }
+
+    /// 创建 JiMu-API 在线余额充值订单（返回扫码二维码或收银台跳转链接）。
+    pub async fn create_payment_order(
+        &self,
+        amount: f64,
+        payment_type: &str,
+    ) -> Result<JimuPaymentOrder, AppError> {
+        let body = build_payment_order_request_body(amount, payment_type)?;
+        let requested_type = normalize_payment_type(payment_type);
+
+        let _guard = self.op_lock.lock().await;
+        let path = default_session_path();
+        let mut session = require_session(&path)?;
+        let remote: RemoteCreateOrderPayload = authorized_request_json(
+            &path,
+            &mut session,
+            reqwest::Method::POST,
+            &format!("{JIMU_API_BASE}/payment/orders"),
+            Some(body),
+        )
+        .await?;
+        Ok(order_from_remote(remote, &requested_type))
+    }
+
+    /// 查询 JiMu-API 充值订单当前状态。
+    pub async fn get_payment_order(&self, order_id: i64) -> Result<JimuPaymentOrderStatus, AppError> {
+        if order_id <= 0 {
+            return Err(AppError::localized(
+                "jimu.payment.invalid_order",
+                "无效的充值订单号",
+                "Invalid payment order ID",
+            ));
+        }
+        let _guard = self.op_lock.lock().await;
+        let path = default_session_path();
+        let mut session = require_session(&path)?;
+        let remote: RemoteOrderStatusPayload = authorized_request_json(
+            &path,
+            &mut session,
+            reqwest::Method::GET,
+            &format!("{JIMU_API_BASE}/payment/orders/{order_id}"),
+            None,
+        )
+        .await?;
+        Ok(order_status_from_remote(remote))
+    }
+
+    /// 主动向服务端核验商户单号的支付结果。
+    pub async fn verify_payment_order(
+        &self,
+        out_trade_no: &str,
+    ) -> Result<JimuPaymentOrderStatus, AppError> {
+        let trade_no = out_trade_no.trim();
+        if trade_no.is_empty() {
+            return Err(AppError::localized(
+                "jimu.payment.missing_trade_no",
+                "缺少商户订单号，无法核验",
+                "Missing out_trade_no for order verification",
+            ));
+        }
+        let _guard = self.op_lock.lock().await;
+        let path = default_session_path();
+        let mut session = require_session(&path)?;
+        let remote: RemoteOrderStatusPayload = authorized_request_json(
+            &path,
+            &mut session,
+            reqwest::Method::POST,
+            &format!("{JIMU_API_BASE}/payment/orders/verify"),
+            Some(json!({ "out_trade_no": trade_no })),
+        )
+        .await?;
+        Ok(order_status_from_remote(remote))
+    }
+
+    /// 取消未支付的 JiMu-API 充值订单。
+    pub async fn cancel_payment_order(&self, order_id: i64) -> Result<(), AppError> {
+        if order_id <= 0 {
+            return Err(AppError::localized(
+                "jimu.payment.invalid_order",
+                "无效的充值订单号",
+                "Invalid payment order ID",
+            ));
+        }
+        let _guard = self.op_lock.lock().await;
+        let path = default_session_path();
+        let mut session = require_session(&path)?;
+        let _: Option<Value> = authorized_request_json(
+            &path,
+            &mut session,
+            reqwest::Method::POST,
+            &format!("{JIMU_API_BASE}/payment/orders/{order_id}/cancel"),
+            Some(json!({})),
+        )
+        .await?;
+        Ok(())
     }
 
     /// 在当前已登录 JiMu 账号下自动创建一个 Codex 可用 API Key。
@@ -891,6 +1284,283 @@ async fn request_json<T: DeserializeOwned>(
         .map_err(|e| AppError::Message(format!("读取 JiMu 响应失败: {e}")))?;
 
     parse_sub2api_envelope(status, &text)
+}
+
+fn validate_register_email(raw: &str) -> Result<&str, AppError> {
+    let trimmed = raw.trim();
+    let valid = trimmed
+        .split_once('@')
+        .is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty() && !domain.contains('@'));
+    if !valid {
+        return Err(AppError::localized(
+            "jimu.auth.invalid_email",
+            "请输入有效的邮箱地址",
+            "Please enter a valid email address",
+        ));
+    }
+    Ok(trimmed)
+}
+
+pub(crate) fn build_register_request_body(
+    email: &str,
+    password: &str,
+    verify_code: Option<&str>,
+    invitation_code: Option<&str>,
+    promo_code: Option<&str>,
+) -> Result<Value, AppError> {
+    let email = validate_register_email(email)?;
+    if password.chars().count() < 6 {
+        return Err(AppError::localized(
+            "jimu.auth.password_too_short",
+            "密码长度至少需要 6 位",
+            "Password must be at least 6 characters",
+        ));
+    }
+
+    let mut body = serde_json::Map::new();
+    body.insert("email".to_string(), Value::String(email.to_string()));
+    body.insert("password".to_string(), Value::String(password.to_string()));
+    if let Some(code) = verify_code.map(str::trim).filter(|s| !s.is_empty()) {
+        body.insert("verify_code".to_string(), Value::String(code.to_string()));
+    }
+    if let Some(code) = invitation_code.map(str::trim).filter(|s| !s.is_empty()) {
+        body.insert(
+            "invitation_code".to_string(),
+            Value::String(code.to_string()),
+        );
+    }
+    if let Some(code) = promo_code.map(str::trim).filter(|s| !s.is_empty()) {
+        body.insert("promo_code".to_string(), Value::String(code.to_string()));
+    }
+    Ok(Value::Object(body))
+}
+
+fn parse_send_verify_code_result(
+    payload: Option<RemoteSendVerifyCodePayload>,
+) -> JimuSendVerifyCodeResult {
+    let (message, countdown) = match payload {
+        Some(item) => (
+            item.message.filter(|s| !s.trim().is_empty()),
+            item.countdown.filter(|c| *c > 0).unwrap_or(60),
+        ),
+        None => (None, 60),
+    };
+    JimuSendVerifyCodeResult { message, countdown }
+}
+
+pub(crate) fn normalize_payment_type(raw: &str) -> String {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    match trimmed.as_str() {
+        "alipay_direct" => "alipay".to_string(),
+        "wxpay_direct" => "wxpay".to_string(),
+        _ => trimmed,
+    }
+}
+
+fn default_payment_display_name(method_type: &str) -> String {
+    match method_type {
+        "alipay" => "支付宝".to_string(),
+        "wxpay" => "微信支付".to_string(),
+        "stripe" => "Stripe".to_string(),
+        "airwallex" => "Airwallex".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn normalize_currency(raw: Option<String>) -> String {
+    raw.map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "CNY".to_string())
+}
+
+fn payment_method_priority(method_type: &str) -> usize {
+    match method_type {
+        "alipay" => 0,
+        "wxpay" => 1,
+        "stripe" => 2,
+        "airwallex" => 3,
+        _ => 4,
+    }
+}
+
+fn normalize_checkout_info(remote: RemoteCheckoutInfo) -> JimuPaymentCheckoutInfo {
+    let mut merged: std::collections::HashMap<String, (bool, JimuPaymentMethod)> =
+        std::collections::HashMap::new();
+
+    for (raw_key, entry) in remote.methods {
+        let normalized = normalize_payment_type(&raw_key);
+        if normalized.is_empty() {
+            continue;
+        }
+        let is_exact = raw_key.trim().to_ascii_lowercase() == normalized;
+        let display_name = entry
+            .display_name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| default_payment_display_name(&normalized));
+        let method = JimuPaymentMethod {
+            method_type: normalized.clone(),
+            display_name,
+            available: entry.available.unwrap_or(true),
+            fee_rate: entry.fee_rate.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0),
+            single_min: entry.single_min.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0),
+            single_max: entry.single_max.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0),
+            currency: normalize_currency(entry.currency),
+        };
+        match merged.get(&normalized) {
+            Some((prev_exact, _)) if *prev_exact && !is_exact => {}
+            _ => {
+                merged.insert(normalized, (is_exact, method));
+            }
+        }
+    }
+
+    let mut methods: Vec<JimuPaymentMethod> = merged.into_values().map(|(_, m)| m).collect();
+    methods.sort_by(|a, b| {
+        payment_method_priority(&a.method_type)
+            .cmp(&payment_method_priority(&b.method_type))
+            .then_with(|| a.method_type.cmp(&b.method_type))
+    });
+
+    let mut tiers: Vec<JimuRechargeBonusTier> = remote
+        .recharge_bonus_tiers
+        .into_iter()
+        .filter_map(|t| {
+            let min_amount = t.min_amount.filter(|v| v.is_finite() && *v >= 0.0)?;
+            let bonus_percent = t.bonus_percent.filter(|v| v.is_finite() && *v >= 0.0)?;
+            Some(JimuRechargeBonusTier {
+                min_amount,
+                bonus_percent,
+            })
+        })
+        .collect();
+    tiers.sort_by(|a, b| {
+        a.min_amount
+            .partial_cmp(&b.min_amount)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    let multiplier = remote
+        .balance_recharge_multiplier
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(1.0);
+    let bonus_mode = match remote
+        .recharge_bonus_mode
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("discount") => "discount".to_string(),
+        _ => "bonus".to_string(),
+    };
+
+    JimuPaymentCheckoutInfo {
+        balance_disabled: remote.balance_disabled,
+        methods,
+        global_min: if remote.global_min.is_finite() && remote.global_min >= 0.0 {
+            remote.global_min
+        } else {
+            0.0
+        },
+        global_max: if remote.global_max.is_finite() && remote.global_max >= 0.0 {
+            remote.global_max
+        } else {
+            0.0
+        },
+        balance_recharge_multiplier: multiplier,
+        recharge_fee_rate: if remote.recharge_fee_rate.is_finite() && remote.recharge_fee_rate >= 0.0
+        {
+            remote.recharge_fee_rate
+        } else {
+            0.0
+        },
+        recharge_bonus_mode: bonus_mode,
+        recharge_bonus_notice: remote.recharge_bonus_notice.unwrap_or_default().trim().to_string(),
+        recharge_bonus_tiers: tiers,
+        alipay_force_qrcode: remote.alipay_force_qrcode,
+        help_text: remote.help_text.unwrap_or_default().trim().to_string(),
+    }
+}
+
+pub(crate) fn build_payment_order_request_body(
+    amount: f64,
+    payment_type: &str,
+) -> Result<Value, AppError> {
+    if !amount.is_finite() || amount <= 0.0 {
+        return Err(AppError::localized(
+            "jimu.payment.invalid_amount",
+            "请输入大于 0 的充值金额",
+            "Please enter a valid recharge amount greater than 0",
+        ));
+    }
+    let normalized_type = normalize_payment_type(payment_type);
+    if normalized_type.is_empty() {
+        return Err(AppError::localized(
+            "jimu.payment.invalid_method",
+            "请选择支付方式",
+            "Please select a payment method",
+        ));
+    }
+
+    Ok(json!({
+        "amount": amount,
+        "payment_type": normalized_type,
+        "order_type": "balance",
+        "is_mobile": false,
+        "payment_source": "hosted_redirect",
+        "return_url": format!("{JIMU_API_ORIGIN}/payment/result"),
+    }))
+}
+
+fn clean_opt_str(raw: Option<String>) -> Option<String> {
+    raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn order_from_remote(remote: RemoteCreateOrderPayload, requested_payment_type: &str) -> JimuPaymentOrder {
+    let qr_code = clean_opt_str(remote.qr_code);
+    let pay_url = clean_opt_str(remote.pay_url);
+    let client_secret = clean_opt_str(remote.client_secret);
+    let requires_hosted_web = client_secret.is_some() && qr_code.is_none() && pay_url.is_none();
+    let payment_type = clean_opt_str(remote.payment_type)
+        .map(|s| normalize_payment_type(&s))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| requested_payment_type.to_string());
+    let status = clean_opt_str(remote.status)
+        .map(|s| s.to_ascii_uppercase())
+        .unwrap_or_else(|| "PENDING".to_string());
+
+    JimuPaymentOrder {
+        order_id: remote.order_id,
+        out_trade_no: clean_opt_str(remote.out_trade_no),
+        amount: remote.amount,
+        pay_amount: remote.pay_amount,
+        currency: normalize_currency(remote.currency),
+        status,
+        payment_type,
+        payment_mode: clean_opt_str(remote.payment_mode)
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default(),
+        qr_code,
+        pay_url,
+        expires_at: clean_opt_str(remote.expires_at),
+        requires_hosted_web,
+    }
+}
+
+fn order_status_from_remote(remote: RemoteOrderStatusPayload) -> JimuPaymentOrderStatus {
+    JimuPaymentOrderStatus {
+        id: remote.id,
+        out_trade_no: clean_opt_str(remote.out_trade_no),
+        status: clean_opt_str(remote.status)
+            .map(|s| s.to_ascii_uppercase())
+            .unwrap_or_else(|| "PENDING".to_string()),
+        amount: remote.amount,
+        pay_amount: remote.pay_amount,
+        bonus_amount: remote.bonus_amount,
+        currency: normalize_currency(remote.currency),
+        expires_at: clean_opt_str(remote.expires_at),
+    }
 }
 
 pub(crate) fn parse_sub2api_envelope<T: DeserializeOwned>(
@@ -1479,5 +2149,244 @@ mod tests {
         };
         let empty_res = extract_resolved_jimu_key(Some(&empty_key), 33);
         assert!(empty_res.is_err());
+    }
+
+    #[test]
+    fn jimu_public_settings_parses_whitelist_and_captcha_flags() {
+        let raw_open = r#"{
+            "code": 0,
+            "message": "success",
+            "data": {
+                "registration_enabled": true,
+                "email_verify_enabled": true,
+                "registration_email_suffix_whitelist": ["@qq.com"],
+                "promo_code_enabled": false,
+                "invitation_code_enabled": false,
+                "turnstile_enabled": false,
+                "tencent_captcha_enabled": false,
+                "aliyun_captcha_enabled": false
+            }
+        }"#;
+        let parsed_open: RemotePublicSettings = parse_sub2api_envelope(200, raw_open).unwrap();
+        let dto_open: JimuPublicSettings = parsed_open.into();
+        assert_eq!(
+            dto_open,
+            JimuPublicSettings {
+                registration_enabled: true,
+                email_verify_enabled: true,
+                registration_email_suffix_whitelist: vec!["@qq.com".to_string()],
+                invitation_code_enabled: false,
+                promo_code_enabled: false,
+                requires_captcha: false,
+            }
+        );
+
+        let raw_captcha = r#"{
+            "code": 0,
+            "data": {
+                "registration_enabled": true,
+                "turnstile_enabled": true
+            }
+        }"#;
+        let parsed_captcha: RemotePublicSettings =
+            parse_sub2api_envelope(200, raw_captcha).unwrap();
+        let dto_captcha: JimuPublicSettings = parsed_captcha.into();
+        assert!(dto_captcha.requires_captcha);
+    }
+
+    #[test]
+    fn jimu_build_register_request_body_validates_and_trims() {
+        assert!(build_register_request_body("", "secret123", None, None, None).is_err());
+        assert!(build_register_request_body("invalid-email", "secret123", None, None, None).is_err());
+        assert!(build_register_request_body("user@qq.com", "12345", None, None, None).is_err());
+
+        let body = build_register_request_body(
+            "  user@qq.com ",
+            "secret123",
+            Some(" 654321 "),
+            Some("   "),
+            Some(" PROMO1 "),
+        )
+        .unwrap();
+        assert_eq!(
+            body,
+            json!({
+                "email": "user@qq.com",
+                "password": "secret123",
+                "verify_code": "654321",
+                "promo_code": "PROMO1"
+            })
+        );
+    }
+
+    #[test]
+    fn jimu_send_verify_code_parses_null_and_custom_countdown() {
+        let null_raw = r#"{"code": 0, "message": "验证码已发送", "data": null}"#;
+        let parsed_null: Option<RemoteSendVerifyCodePayload> =
+            parse_sub2api_envelope(200, null_raw).unwrap();
+        assert_eq!(
+            parse_send_verify_code_result(parsed_null),
+            JimuSendVerifyCodeResult {
+                message: Some("验证码已发送".to_string()),
+                countdown: 60,
+            }
+        );
+
+        let custom_raw = r#"{"code": 0, "data": {"message": "Sent", "countdown": 90}}"#;
+        let parsed_custom: Option<RemoteSendVerifyCodePayload> =
+            parse_sub2api_envelope(200, custom_raw).unwrap();
+        assert_eq!(
+            parse_send_verify_code_result(parsed_custom),
+            JimuSendVerifyCodeResult {
+                message: Some("Sent".to_string()),
+                countdown: 90,
+            }
+        );
+
+        assert_eq!(
+            parse_send_verify_code_result(None),
+            JimuSendVerifyCodeResult {
+                message: None,
+                countdown: 60,
+            }
+        );
+    }
+
+    #[test]
+    fn jimu_checkout_info_dedups_aliases_and_prioritizes_alipay() {
+        let raw = r#"{
+            "code": 0,
+            "data": {
+                "balance_disabled": false,
+                "global_min": 5,
+                "global_max": 5000,
+                "balance_recharge_multiplier": 0.14,
+                "recharge_fee_rate": 1.5,
+                "recharge_bonus_mode": "bonus",
+                "recharge_bonus_notice": "单笔满100送10%",
+                "recharge_bonus_tiers": [
+                    { "min_amount": 200, "bonus_percent": 15 },
+                    { "min_amount": 100, "bonus_percent": 10 }
+                ],
+                "alipay_force_qrcode": true,
+                "methods": {
+                    "wxpay": { "display_name": "微信支付", "available": true, "fee_rate": 0, "single_min": 10, "single_max": 1000, "currency": "CNY" },
+                    "alipay_direct": { "display_name": "支付宝直连", "available": true, "fee_rate": 0.5, "single_min": 1, "single_max": 500 },
+                    "alipay": { "display_name": "支付宝", "available": true, "fee_rate": 0, "single_min": 5, "single_max": 5000, "currency": "CNY" }
+                }
+            }
+        }"#;
+        let remote: RemoteCheckoutInfo = parse_sub2api_envelope(200, raw).unwrap();
+        let normalized = normalize_checkout_info(remote);
+
+        assert!(!normalized.balance_disabled);
+        assert!(normalized.alipay_force_qrcode);
+        assert_eq!(normalized.balance_recharge_multiplier, 0.14);
+        assert_eq!(normalized.recharge_bonus_tiers.len(), 2);
+        assert_eq!(normalized.recharge_bonus_tiers[0].min_amount, 100.0);
+        assert_eq!(normalized.methods.len(), 2);
+        assert_eq!(normalized.methods[0].method_type, "alipay");
+        assert_eq!(normalized.methods[0].display_name, "支付宝");
+        assert_eq!(normalized.methods[0].fee_rate, 0.0);
+        assert_eq!(normalized.methods[1].method_type, "wxpay");
+    }
+
+    #[test]
+    fn jimu_build_payment_order_request_body_validates_and_normalizes() {
+        assert!(build_payment_order_request_body(0.0, "alipay").is_err());
+        assert!(build_payment_order_request_body(-10.0, "alipay").is_err());
+        assert!(build_payment_order_request_body(f64::NAN, "alipay").is_err());
+        assert!(build_payment_order_request_body(50.0, "   ").is_err());
+
+        let body = build_payment_order_request_body(50.0, " alipay_direct ").unwrap();
+        assert_eq!(
+            body,
+            json!({
+                "amount": 50.0,
+                "payment_type": "alipay",
+                "order_type": "balance",
+                "is_mobile": false,
+                "payment_source": "hosted_redirect",
+                "return_url": "https://api.jimu88.com/payment/result",
+            })
+        );
+    }
+
+    #[test]
+    fn jimu_payment_order_and_status_parse_qr_redirect_and_hosted_modes() {
+        let qr_raw = r#"{
+            "code": 0,
+            "data": {
+                "order_id": 1001,
+                "out_trade_no": "JM20261214001",
+                "amount": 50,
+                "pay_amount": 50,
+                "payment_type": "alipay",
+                "payment_mode": "qrcode",
+                "qr_code": "https://qr.alipay.com/bax001",
+                "expires_at": "2026-12-14T15:00:00Z"
+            }
+        }"#;
+        let qr_remote: RemoteCreateOrderPayload = parse_sub2api_envelope(200, qr_raw).unwrap();
+        let qr_order = order_from_remote(qr_remote, "alipay");
+        assert_eq!(qr_order.order_id, 1001);
+        assert_eq!(qr_order.currency, "CNY");
+        assert_eq!(qr_order.status, "PENDING");
+        assert_eq!(
+            qr_order.qr_code.as_deref(),
+            Some("https://qr.alipay.com/bax001")
+        );
+        assert!(!qr_order.requires_hosted_web);
+
+        let redirect_raw = r#"{
+            "code": 0,
+            "data": {
+                "order_id": 1002,
+                "amount": 100,
+                "payment_mode": "redirect",
+                "pay_url": "https://pay.example.com/checkout"
+            }
+        }"#;
+        let redirect_remote: RemoteCreateOrderPayload =
+            parse_sub2api_envelope(200, redirect_raw).unwrap();
+        let redirect_order = order_from_remote(redirect_remote, "alipay");
+        assert_eq!(
+            redirect_order.pay_url.as_deref(),
+            Some("https://pay.example.com/checkout")
+        );
+        assert!(!redirect_order.requires_hosted_web);
+
+        let hosted_raw = r#"{
+            "code": 0,
+            "data": {
+                "order_id": 1003,
+                "amount": 20,
+                "payment_type": "stripe",
+                "client_secret": "pi_secret_123"
+            }
+        }"#;
+        let hosted_remote: RemoteCreateOrderPayload =
+            parse_sub2api_envelope(200, hosted_raw).unwrap();
+        let hosted_order = order_from_remote(hosted_remote, "stripe");
+        assert!(hosted_order.requires_hosted_web);
+
+        let status_raw = r#"{
+            "code": 0,
+            "data": {
+                "order_id": 1001,
+                "out_trade_no": "JM20261214001",
+                "status": "completed",
+                "amount": 50,
+                "pay_amount": 50,
+                "bonus_amount": 5
+            }
+        }"#;
+        let status_remote: RemoteOrderStatusPayload =
+            parse_sub2api_envelope(200, status_raw).unwrap();
+        let status = order_status_from_remote(status_remote);
+        assert_eq!(status.id, 1001);
+        assert_eq!(status.status, "COMPLETED");
+        assert_eq!(status.bonus_amount, Some(5.0));
+        assert_eq!(status.currency, "CNY");
     }
 }

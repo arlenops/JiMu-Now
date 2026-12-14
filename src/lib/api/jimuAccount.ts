@@ -49,9 +49,107 @@ export interface JimuLoginResult {
   status?: JimuAccountStatus | null;
 }
 
+export interface JimuPublicSettings {
+  registrationEnabled: boolean;
+  emailVerifyEnabled: boolean;
+  registrationEmailSuffixWhitelist: string[];
+  invitationCodeEnabled: boolean;
+  promoCodeEnabled: boolean;
+  requiresCaptcha: boolean;
+}
+
+export interface JimuSendVerifyCodeResult {
+  message?: string | null;
+  countdown: number;
+}
+
+export interface JimuRegisterParams {
+  email: string;
+  password: string;
+  verifyCode?: string;
+  invitationCode?: string;
+  promoCode?: string;
+}
+
+export interface JimuPaymentMethod {
+  type: string;
+  displayName: string;
+  available: boolean;
+  feeRate: number;
+  singleMin: number;
+  singleMax: number;
+  currency: string;
+}
+
+export interface JimuRechargeBonusTier {
+  minAmount: number;
+  bonusPercent: number;
+}
+
+export interface JimuPaymentCheckoutInfo {
+  balanceDisabled: boolean;
+  methods: JimuPaymentMethod[];
+  globalMin: number;
+  globalMax: number;
+  balanceRechargeMultiplier: number;
+  rechargeFeeRate: number;
+  rechargeBonusMode: "bonus" | "discount" | string;
+  rechargeBonusNotice: string;
+  rechargeBonusTiers: JimuRechargeBonusTier[];
+  alipayForceQrcode: boolean;
+  helpText: string;
+}
+
+export interface JimuPaymentOrder {
+  orderId: number;
+  outTradeNo?: string | null;
+  amount: number;
+  payAmount?: number | null;
+  currency: string;
+  status: string;
+  paymentType: string;
+  paymentMode: string;
+  qrCode?: string | null;
+  payUrl?: string | null;
+  expiresAt?: string | null;
+  requiresHostedWeb: boolean;
+}
+
+export interface JimuPaymentOrderStatus {
+  id: number;
+  outTradeNo?: string | null;
+  status: string;
+  amount: number;
+  payAmount?: number | null;
+  bonusAmount?: number | null;
+  currency: string;
+  expiresAt?: string | null;
+}
+
 export const jimuAccountApi = {
   async getStatus(refresh = true): Promise<JimuAccountStatus> {
     return await invoke<JimuAccountStatus>("jimu_account_status", { refresh });
+  },
+
+  async getPublicSettings(): Promise<JimuPublicSettings> {
+    return await invoke<JimuPublicSettings>("jimu_account_public_settings");
+  },
+
+  async sendVerifyCode(email: string): Promise<JimuSendVerifyCodeResult> {
+    return await invoke<JimuSendVerifyCodeResult>(
+      "jimu_account_send_verify_code",
+      { email },
+    );
+  },
+
+  async register(params: JimuRegisterParams): Promise<JimuAccountStatus> {
+    return await invoke<JimuAccountStatus>("jimu_account_register", {
+      email: params.email,
+      password: params.password,
+      verifyCode: params.verifyCode ?? null,
+      invitationCode: params.invitationCode ?? null,
+      promoCode: params.promoCode ?? null,
+    });
   },
 
   async login(email: string, password: string): Promise<JimuLoginResult> {
@@ -90,5 +188,41 @@ export const jimuAccountApi = {
       keyId,
       model: model ?? null,
     });
+  },
+
+  async getPaymentCheckoutInfo(): Promise<JimuPaymentCheckoutInfo> {
+    return await invoke<JimuPaymentCheckoutInfo>(
+      "jimu_account_payment_checkout_info",
+    );
+  },
+
+  async createPaymentOrder(
+    amount: number,
+    paymentType: string,
+  ): Promise<JimuPaymentOrder> {
+    return await invoke<JimuPaymentOrder>("jimu_account_create_payment_order", {
+      amount,
+      paymentType,
+    });
+  },
+
+  async getPaymentOrder(orderId: number): Promise<JimuPaymentOrderStatus> {
+    return await invoke<JimuPaymentOrderStatus>(
+      "jimu_account_get_payment_order",
+      { orderId },
+    );
+  },
+
+  async verifyPaymentOrder(
+    outTradeNo: string,
+  ): Promise<JimuPaymentOrderStatus> {
+    return await invoke<JimuPaymentOrderStatus>(
+      "jimu_account_verify_payment_order",
+      { outTradeNo },
+    );
+  },
+
+  async cancelPaymentOrder(orderId: number): Promise<void> {
+    return await invoke("jimu_account_cancel_payment_order", { orderId });
   },
 };

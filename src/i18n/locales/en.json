@@ -4244,7 +4244,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "Couldn't check for JiMu_Now updates",
-      "description": "At startup JiMu_Now contacts github.com/arlenops/JiMu-Now (with github.com as a fallback) to look for a new version, and this time it failed: {{detail}}. Nothing else is affected; if your network or firewall blocks it, you can ignore this."
+      "description": "At startup JiMu_Now contacts r2.jimu88.com to look for a new version, and this time it failed: {{detail}}. Nothing else is affected; if your network or firewall blocks it, you can ignore this."
     },
     "modelsDevSyncFailed": {
       "title": "Couldn't sync model pricing",

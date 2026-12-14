@@ -4244,7 +4244,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "JiMu_Now の更新を確認できませんでした",
-      "description": "JiMu_Now は起動時に github.com/arlenops/JiMu-Now（予備として github.com）に新しいバージョンを問い合わせますが、今回は失敗しました：{{detail}}。ほかの機能には影響しません。ネットワークやファイアウォールで遮断している場合は無視してかまいません。"
+      "description": "JiMu_Now は起動時に r2.jimu88.com に新しいバージョンを問い合わせますが、今回は失敗しました：{{detail}}。ほかの機能には影響しません。ネットワークやファイアウォールで遮断している場合は無視してかまいません。"
     },
     "modelsDevSyncFailed": {
       "title": "モデル料金を同期できませんでした",

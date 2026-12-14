@@ -4244,7 +4244,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "Suche nach JiMu_Now-Updates fehlgeschlagen",
-      "description": "Beim Start fragt JiMu_Now github.com/arlenops/JiMu-Now (ersatzweise github.com) nach einer neuen Version, diesmal ohne Erfolg: {{detail}}. Alles andere funktioniert weiter; blockiert dein Netzwerk oder deine Firewall die Anfrage, kannst du das ignorieren."
+      "description": "Beim Start fragt JiMu_Now r2.jimu88.com nach einer neuen Version, diesmal ohne Erfolg: {{detail}}. Alles andere funktioniert weiter; blockiert dein Netzwerk oder deine Firewall die Anfrage, kannst du das ignorieren."
     },
     "modelsDevSyncFailed": {
       "title": "Modellpreise konnten nicht synchronisiert werden",

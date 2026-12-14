@@ -87,10 +87,8 @@ describe("language and links", () => {
     expect(resolveWhatsNewLanguage("fr")).toBe("en");
   });
 
-  it("links to the website changelog, Traditional Chinese uses the zh pages", () => {
-    expect(changelogUrl("en", "4.0.2")).toBe(
-      "https://ccswitch.io/en/changelog/4.0.2",
-    );
-    expect(changelogUrl("zh-TW")).toBe("https://ccswitch.io/zh/changelog");
+  it("points changelogUrl to the official homepage without exposing repo URLs", () => {
+    expect(changelogUrl("en", "4.0.2")).toBe("https://api.jimu88.com");
+    expect(changelogUrl("zh-TW")).toBe("https://api.jimu88.com");
   });
 });

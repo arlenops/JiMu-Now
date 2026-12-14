@@ -373,6 +373,11 @@ pub struct LocalMigrations {
     /// 之后用户再关掉就以用户为准。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_quota_protection_default_on_v1: Option<bool>,
+    /// 自动下载更新改成默认开启的一次性迁移：旧版保存时把 `autoUpdateEnabled: false`
+    /// 写入 settings.json，无法区分「未改过」与「主动关闭」，因此未带该标记时打开一次；
+    /// 之后用户再关闭则以用户选择为准。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_update_default_on_v1: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -577,8 +582,8 @@ pub struct AppSettings {
     /// many users do not want to chase every release).
     #[serde(default)]
     pub check_tool_updates_on_startup: bool,
-    /// 自动下载 CC Switch 新版本，下好后问用户要不要安装（默认关）。设备级，不随云同步。
-    #[serde(default)]
+    /// 自动下载 CC Switch 新版本，下好后问用户要不要安装（默认开）。设备级，不随云同步。
+    #[serde(default = "default_true")]
     pub auto_update_enabled: bool,
     /// 点托盘图标出原生菜单，不出托盘面板（macOS / Windows；Linux 只能出原生菜单，不看这一项）。
     /// 默认关：用托盘面板，想要原生菜单在设置里换回。
@@ -863,7 +868,7 @@ impl Default for AppSettings {
             show_profile_switcher: false,
             show_provider_search: true,
             check_tool_updates_on_startup: false,
-            auto_update_enabled: false,
+            auto_update_enabled: true,
             native_tray_menu: false,
             preserve_codex_official_auth_on_switch: false,
             codex_quota_protection: CodexQuotaProtection::default(),
@@ -1041,6 +1046,10 @@ impl AppSettings {
         if migrations.codex_quota_protection_default_on_v1.is_none() {
             migrations.codex_quota_protection_default_on_v1 = Some(true);
             self.codex_quota_protection.enabled = true;
+        }
+        if migrations.auto_update_default_on_v1.is_none() {
+            migrations.auto_update_default_on_v1 = Some(true);
+            self.auto_update_enabled = true;
         }
     }
 }
@@ -2187,6 +2196,31 @@ mod tests {
         fresh.apply_load_migrations();
         assert!(fresh.codex_quota_protection.enabled);
         assert!(!fresh.codex_proxy_without_official_login);
+    }
+
+    /// 旧版保存的 `autoUpdateEnabled: false` 无法区分是否用户主动关闭，读入时打开一次；
+    /// 带上 `autoUpdateDefaultOnV1` 标记之后用户再关闭就以用户为准。
+    #[test]
+    fn auto_update_is_switched_on_once_for_settings_saved_before_the_default() {
+        assert!(AppSettings::default().auto_update_enabled);
+
+        let saved_by_old_version = r#"{"autoUpdateEnabled":false}"#;
+        let (mut settings, lossy) = parse_settings_lenient(saved_by_old_version);
+        assert!(!lossy);
+        settings.apply_load_migrations();
+        assert!(settings.auto_update_enabled);
+
+        settings.auto_update_enabled = false;
+        let saved = serde_json::to_string(&settings).expect("serialize");
+        assert!(saved.contains("autoUpdateDefaultOnV1"), "{saved}");
+        let (mut reloaded, _) = parse_settings_lenient(&saved);
+        reloaded.apply_load_migrations();
+        assert!(!reloaded.auto_update_enabled);
+
+        let (mut fresh, _) = parse_settings_lenient("{}");
+        assert!(fresh.auto_update_enabled);
+        fresh.apply_load_migrations();
+        assert!(fresh.auto_update_enabled);
     }
 
     #[test]

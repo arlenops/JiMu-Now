@@ -5,6 +5,8 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { CodexDualWorkbench } from "@/components/providers/CodexDualWorkbench";
+import { isEmailAllowedByWhitelist } from "@/components/providers/JimuAuthPanel";
+import { calculateRechargePreview } from "@/components/providers/JimuRechargeDialog";
 import {
   CHATGPT_DOWNLOAD_URL_FALLBACK,
   CHATGPT_DOWNLOAD_URL_MACOS,
@@ -1262,5 +1264,479 @@ describe("CodexDualWorkbench", () => {
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
+  });
+
+  it("supports in-app registration with email suffix whitelist, verify code countdown, and auto-login", async () => {
+    expect(isEmailAllowedByWhitelist("alice@qq.com", ["@qq.com"])).toBe(true);
+    expect(isEmailAllowedByWhitelist("alice@gmail.com", ["@qq.com"])).toBe(false);
+    expect(isEmailAllowedByWhitelist("alice@sub.edu.cn", ["*.edu.cn"])).toBe(
+      true,
+    );
+    expect(isEmailAllowedByWhitelist("alice@any.com", [])).toBe(true);
+
+    const user = userEvent.setup();
+    const sentCodeEmails: string[] = [];
+    const registerPayloads: Array<{
+      email: string;
+      password: string;
+      verifyCode?: string | null;
+      invitationCode?: string | null;
+      promoCode?: string | null;
+    }> = [];
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/jimu_account_status`, () =>
+        HttpResponse.json({
+          loggedIn: false,
+          user: null,
+          keys: [],
+          groups: [],
+          selectedKeyId: null,
+          appliedKeyId: null,
+          appliedKeyMasked: null,
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/jimu_account_public_settings`, () =>
+        HttpResponse.json({
+          registrationEnabled: true,
+          emailVerifyEnabled: true,
+          registrationEmailSuffixWhitelist: ["@qq.com"],
+          invitationCodeEnabled: false,
+          promoCodeEnabled: false,
+          requiresCaptcha: false,
+        }),
+      ),
+      http.post(
+        `${TAURI_ENDPOINT}/jimu_account_send_verify_code`,
+        async ({ request }) => {
+          const body = (await request.json()) as { email: string };
+          sentCodeEmails.push(body.email);
+          return HttpResponse.json({
+            message: "验证码已发送",
+            countdown: 45,
+          });
+        },
+      ),
+      http.post(
+        `${TAURI_ENDPOINT}/jimu_account_register`,
+        async ({ request }) => {
+          const body = (await request.json()) as (typeof registerPayloads)[0];
+          registerPayloads.push(body);
+          return HttpResponse.json({
+            loggedIn: true,
+            user: {
+              id: 88,
+              email: body.email,
+              username: "newuser",
+              balance: 1.5,
+            },
+            keys: [],
+            groups: [
+              {
+                id: 3,
+                name: "Codex Dedicated",
+                platform: "openai",
+                rateMultiplier: 0.88,
+              },
+            ],
+            selectedKeyId: null,
+            appliedKeyId: null,
+            appliedKeyMasked: null,
+          });
+        },
+      ),
+    );
+
+    renderWorkbench();
+
+    await screen.findByRole("button", {
+      name: "登录 JiMu 账号并自动拉取密钥",
+    });
+
+    await user.click(screen.getByRole("tab", { name: "注册新账号" }));
+
+    const activeSection = screen.getByRole("region", { name: "当前线路" });
+    expect(
+      await within(activeSection).findByText("仅支持 @qq.com"),
+    ).toBeInTheDocument();
+
+    const emailInput = within(activeSection).getByLabelText(/注册邮箱/);
+    await user.type(emailInput, "user@gmail.com");
+    await user.click(
+      within(activeSection).getByRole("button", { name: "发送验证码" }),
+    );
+    expect(sentCodeEmails).toHaveLength(0);
+    expect(
+      within(activeSection).getByText("仅支持使用 @qq.com 邮箱注册"),
+    ).toBeInTheDocument();
+
+    await user.clear(emailInput);
+    await user.type(emailInput, "123456@qq.com");
+    await user.click(
+      within(activeSection).getByRole("button", { name: "发送验证码" }),
+    );
+    await waitFor(() => expect(sentCodeEmails).toEqual(["123456@qq.com"]));
+    expect(
+      await within(activeSection).findByRole("button", {
+        name: /45s 后重发|44s 后重发/,
+      }),
+    ).toBeDisabled();
+
+    await user.type(within(activeSection).getByLabelText("邮箱验证码"), "888666");
+    await user.type(
+      within(activeSection).getByLabelText("设置密码"),
+      "secret123",
+    );
+    await user.type(
+      within(activeSection).getByLabelText("确认密码"),
+      "mismatch1",
+    );
+    await user.click(
+      within(activeSection).getByRole("button", { name: "注册并自动登录" }),
+    );
+    expect(registerPayloads).toHaveLength(0);
+    expect(
+      within(activeSection).getByText("两次输入的密码不一致"),
+    ).toBeInTheDocument();
+
+    const confirmInput = within(activeSection).getByLabelText("确认密码");
+    await user.clear(confirmInput);
+    await user.type(confirmInput, "secret123");
+    await user.click(
+      within(activeSection).getByRole("button", { name: "注册并自动登录" }),
+    );
+
+    await waitFor(() => expect(registerPayloads).toHaveLength(1));
+    expect(registerPayloads[0]).toEqual({
+      email: "123456@qq.com",
+      password: "secret123",
+      verifyCode: "888666",
+      invitationCode: null,
+      promoCode: null,
+    });
+    expect(
+      await within(activeSection).findByText("123456@qq.com"),
+    ).toBeInTheDocument();
+    expect(within(activeSection).getByText("$1.50")).toBeInTheDocument();
+    expect(
+      within(activeSection).getByText("当前账号下暂无可用 API 密钥"),
+    ).toBeInTheDocument();
+  });
+
+  it("falls back to opening website register page when site enables captcha", async () => {
+    const user = userEvent.setup();
+    const onOpenWebsite = vi.fn();
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/jimu_account_status`, () =>
+        HttpResponse.json({
+          loggedIn: false,
+          user: null,
+          keys: [],
+          groups: [],
+          selectedKeyId: null,
+          appliedKeyId: null,
+          appliedKeyMasked: null,
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/jimu_account_public_settings`, () =>
+        HttpResponse.json({
+          registrationEnabled: true,
+          emailVerifyEnabled: true,
+          registrationEmailSuffixWhitelist: [],
+          invitationCodeEnabled: false,
+          promoCodeEnabled: false,
+          requiresCaptcha: true,
+        }),
+      ),
+    );
+
+    const client = createTestQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CodexDualWorkbench
+          providers={{
+            "jimu-api": makeJimuProvider(),
+            [CODEX_OFFICIAL_PROVIDER_ID]: makeOfficialProvider(),
+          }}
+          currentProviderId="jimu-api"
+          directId="jimu-api"
+          activeMode="direct"
+          appId="codex"
+          onSwitch={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onDuplicate={vi.fn()}
+          onOpenWebsite={onOpenWebsite}
+          onOpenTerminal={vi.fn()}
+          onCreate={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole("button", {
+      name: "登录 JiMu 账号并自动拉取密钥",
+    });
+    await user.click(screen.getByRole("tab", { name: "注册新账号" }));
+
+    expect(
+      await screen.findByText(/当前站点已开启人机校验/),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "前往官网注册" }));
+    expect(onOpenWebsite).toHaveBeenCalledWith("https://api.jimu88.com/register");
+  });
+
+  it("opens online recharge dialog, defaults to Alipay QR payment, verifies completion, and refreshes header balance", async () => {
+    const previewBonus = calculateRechargePreview(
+      100,
+      {
+        balanceDisabled: false,
+        methods: [],
+        globalMin: 1,
+        globalMax: 5000,
+        balanceRechargeMultiplier: 0.14,
+        rechargeFeeRate: 0,
+        rechargeBonusMode: "bonus",
+        rechargeBonusNotice: "",
+        rechargeBonusTiers: [{ minAmount: 100, bonusPercent: 10 }],
+        alipayForceQrcode: true,
+        helpText: "",
+      },
+      {
+        type: "alipay",
+        displayName: "支付宝",
+        available: true,
+        feeRate: 2,
+        singleMin: 1,
+        singleMax: 5000,
+        currency: "CNY",
+      },
+    );
+    expect(previewBonus.payBase).toBe(100);
+    expect(previewBonus.feeAmount).toBe(2);
+    expect(previewBonus.totalPayAmount).toBe(102);
+    expect(previewBonus.bonusUsd).toBe(1.4);
+    expect(previewBonus.totalCreditedUsd).toBe(15.4);
+
+    const user = userEvent.setup();
+    let currentBalance = 6682.03;
+    const createOrderPayloads: Array<{ amount: number; paymentType: string }> =
+      [];
+    const verifyPayloads: Array<{ outTradeNo: string }> = [];
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/jimu_account_status`, () =>
+        HttpResponse.json({
+          loggedIn: true,
+          user: {
+            id: 1,
+            email: "arlenops@outlook.com",
+            username: "arlenops",
+            balance: currentBalance,
+          },
+          keys: [
+            {
+              id: 101,
+              name: "codex-pro",
+              keyMasked: "sk-883...71a9",
+              status: "active",
+              groupId: 3,
+              groupName: "Codex Dedicated",
+              platform: "openai",
+              rateMultiplier: 0.88,
+            },
+          ],
+          groups: [],
+          selectedKeyId: 101,
+          appliedKeyId: 101,
+          appliedKeyMasked: "sk-883...71a9",
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/jimu_account_payment_checkout_info`, () =>
+        HttpResponse.json({
+          balanceDisabled: false,
+          methods: [
+            {
+              type: "alipay",
+              displayName: "支付宝",
+              available: true,
+              feeRate: 0,
+              singleMin: 1,
+              singleMax: 5000,
+              currency: "CNY",
+            },
+            {
+              type: "wxpay",
+              displayName: "微信支付",
+              available: true,
+              feeRate: 1,
+              singleMin: 5,
+              singleMax: 1000,
+              currency: "CNY",
+            },
+          ],
+          globalMin: 1,
+          globalMax: 5000,
+          balanceRechargeMultiplier: 0.14,
+          rechargeFeeRate: 0,
+          rechargeBonusMode: "bonus",
+          rechargeBonusNotice: "单笔满 ¥100 额外赠送 10%",
+          rechargeBonusTiers: [{ minAmount: 100, bonusPercent: 10 }],
+          alipayForceQrcode: true,
+          helpText: "",
+        }),
+      ),
+      http.post(
+        `${TAURI_ENDPOINT}/jimu_account_create_payment_order`,
+        async ({ request }) => {
+          const body = (await request.json()) as {
+            amount: number;
+            paymentType: string;
+          };
+          createOrderPayloads.push(body);
+          return HttpResponse.json({
+            orderId: 9001,
+            outTradeNo: "JM_ORDER_9001",
+            amount: body.amount,
+            payAmount: body.amount,
+            currency: "CNY",
+            status: "PENDING",
+            paymentType: body.paymentType,
+            paymentMode: "qrcode",
+            qrCode: "https://qr.alipay.com/bax09001",
+            payUrl: null,
+            expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+            requiresHostedWeb: false,
+          });
+        },
+      ),
+      http.post(
+        `${TAURI_ENDPOINT}/jimu_account_verify_payment_order`,
+        async ({ request }) => {
+          const body = (await request.json()) as { outTradeNo: string };
+          verifyPayloads.push(body);
+          currentBalance = 6689.03;
+          return HttpResponse.json({
+            id: 9001,
+            outTradeNo: body.outTradeNo,
+            status: "COMPLETED",
+            amount: 50,
+            payAmount: 50,
+            bonusAmount: 0,
+            currency: "CNY",
+            expiresAt: null,
+          });
+        },
+      ),
+    );
+
+    renderWorkbench();
+
+    const activeSection = screen.getByRole("region", { name: "当前线路" });
+    await within(activeSection).findByText("$6,682.03");
+
+    await user.click(within(activeSection).getByRole("button", { name: "充值" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("JiMu-API 在线充值")).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText("单笔满 ¥100 额外赠送 10%"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "支付宝立即充值" }),
+    ).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: /^¥50$/ }));
+    expect(within(dialog).getByText("¥50.00")).toBeInTheDocument();
+    expect(within(dialog).getByText("$7.00")).toBeInTheDocument();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "支付宝立即充值" }),
+    );
+    await waitFor(() =>
+      expect(createOrderPayloads).toEqual([
+        { amount: 50, paymentType: "alipay" },
+      ]),
+    );
+
+    expect(
+      await within(dialog).findByText("请使用支付宝扫一扫支付"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("img", { name: "支付二维码" }),
+    ).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "我已完成支付" }));
+    await waitFor(() =>
+      expect(verifyPayloads).toEqual([{ outTradeNo: "JM_ORDER_9001" }]),
+    );
+    expect(await within(dialog).findByText("充值已到账")).toBeInTheDocument();
+    expect(
+      await within(activeSection).findByText("$6,689.03"),
+    ).toBeInTheDocument();
+  });
+
+  it("opens external checkout URL for redirect payment mode and cancels order cleanly", async () => {
+    const user = userEvent.setup();
+    const openedUrls: string[] = [];
+    const cancelledOrderIds: number[] = [];
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/open_external`, async ({ request }) => {
+        const body = (await request.json()) as { url: string };
+        openedUrls.push(body.url);
+        return HttpResponse.json(true);
+      }),
+      http.post(
+        `${TAURI_ENDPOINT}/jimu_account_create_payment_order`,
+        async () =>
+          HttpResponse.json({
+            orderId: 9002,
+            outTradeNo: "JM_ORDER_9002",
+            amount: 50,
+            payAmount: 50,
+            currency: "CNY",
+            status: "PENDING",
+            paymentType: "alipay",
+            paymentMode: "redirect",
+            qrCode: null,
+            payUrl: "https://pay.jimu88.com/alipay/9002",
+            expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+            requiresHostedWeb: false,
+          }),
+      ),
+      http.post(
+        `${TAURI_ENDPOINT}/jimu_account_cancel_payment_order`,
+        async ({ request }) => {
+          const body = (await request.json()) as { orderId: number };
+          cancelledOrderIds.push(body.orderId);
+          return HttpResponse.json(null);
+        },
+      ),
+    );
+
+    renderWorkbench();
+
+    const activeSection = screen.getByRole("region", { name: "当前线路" });
+    await within(activeSection).findByText("$6,682.03");
+    await user.click(within(activeSection).getByRole("button", { name: "充值" }));
+
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      await within(dialog).findByRole("button", { name: "支付宝立即充值" }),
+    );
+
+    await waitFor(() =>
+      expect(openedUrls).toEqual(["https://pay.jimu88.com/alipay/9002"]),
+    );
+    expect(
+      await within(dialog).findByText("已在浏览器打开支付宝支付页"),
+    ).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "取消订单" }));
+    await waitFor(() => expect(cancelledOrderIds).toEqual([9002]));
+    expect(
+      await within(dialog).findByRole("button", { name: "支付宝立即充值" }),
+    ).toBeInTheDocument();
   });
 });

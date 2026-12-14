@@ -2,8 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeftRight,
   CheckCircle2,
-  Eye,
-  EyeOff,
   KeyRound,
   Loader2,
   LogOut,
@@ -59,6 +57,8 @@ import {
   useCodexFetchedModels,
 } from "@/components/providers/CodexInlineModelList";
 import { CodexEnhancementsSection } from "@/components/providers/CodexEnhancementsSection";
+import { JimuAuthPanel } from "@/components/providers/JimuAuthPanel";
+import { JimuRechargeDialog } from "@/components/providers/JimuRechargeDialog";
 
 const JIMU_SITE_URL = "https://api.jimu88.com";
 const OPENAI_OFFICIAL_URL = "https://chatgpt.com/codex";
@@ -207,15 +207,6 @@ export function CodexDualWorkbench({
     retry: 1,
   });
 
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [requires2fa, setRequires2fa] = useState(false);
-  const [tempToken, setTempToken] = useState("");
-  const [userEmailMasked, setUserEmailMasked] = useState("");
-  const [totpCode, setTotpCode] = useState("");
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [isCreatingKey, setIsCreatingKey] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
@@ -228,6 +219,7 @@ export function CodexDualWorkbench({
     "create" | "apply" | null
   >(null);
   const [modelsDialogOpen, setModelsDialogOpen] = useState(false);
+  const [rechargeDialogOpen, setRechargeDialogOpen] = useState(false);
 
   const { fetchedModels, isFetchingModels, fetchModels } =
     useCodexFetchedModels(jimuProvider);
@@ -292,39 +284,11 @@ export function CodexDualWorkbench({
     }
   };
 
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    setIsLoggingIn(true);
-    try {
-      if (requires2fa) {
-        const nextStatus = await jimuAccountApi.login2fa(tempToken, totpCode);
-        queryClient.setQueryData(["jimu-account-status"], nextStatus);
-        setPassword("");
-        setTotpCode("");
-        setRequires2fa(false);
-        setTempToken("");
-        toast.success("JiMu 账号登录成功，已拉取密钥", { closeButton: true });
-      } else {
-        const res = await jimuAccountApi.login(email, password);
-        if (res.requires2fa && res.tempToken) {
-          setRequires2fa(true);
-          setTempToken(res.tempToken);
-          setUserEmailMasked(res.userEmailMasked || email);
-          return;
-        }
-        if (res.status) {
-          queryClient.setQueryData(["jimu-account-status"], res.status);
-        } else {
-          await refetchJimuStatus();
-        }
-        setPassword("");
-        toast.success("JiMu 账号登录成功，已拉取密钥", { closeButton: true });
-      }
-    } catch (err) {
-      setAuthError(extractErrorMessage(err) || "登录失败，请检查邮箱和密码");
-    } finally {
-      setIsLoggingIn(false);
+  const handleAuthSuccess = async (nextStatus?: JimuAccountStatus | null) => {
+    if (nextStatus) {
+      queryClient.setQueryData(["jimu-account-status"], nextStatus);
+    } else {
+      await refetchJimuStatus();
     }
   };
 
@@ -332,9 +296,6 @@ export function CodexDualWorkbench({
     setIsLoggingOut(true);
     try {
       await jimuAccountApi.logout();
-      setRequires2fa(false);
-      setTotpCode("");
-      setAuthError(null);
       await queryClient.invalidateQueries({
         queryKey: ["jimu-account-status"],
       });
@@ -525,6 +486,13 @@ export function CodexDualWorkbench({
                       />
                     </button>
                   </HoverTip>
+                  <button
+                    type="button"
+                    onClick={() => setRechargeDialogOpen(true)}
+                    className="ms-0.5 rounded-[5px] bg-subtle px-1.5 py-[1px] text-[11px] font-medium text-fg-1 transition-colors hover:bg-inverse hover:text-inverse-fg"
+                  >
+                    充值
+                  </button>
                 </div>
                 <div className="mt-0.5 text-[18px] font-semibold leading-tight tracking-[-0.01em] tabular-nums text-fg-1">
                   {formatUsdBalance(jimuStatus.user.balance)}
@@ -788,150 +756,16 @@ export function CodexDualWorkbench({
             </div>
           </>
         ) : (
-          <form onSubmit={(e) => void handleLoginSubmit(e)}>
-            <div className="space-y-4 border-t border-border/70 px-6 py-5">
-              {!requires2fa ? (
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="jimu-login-email" className="text-[12px]">
-                      JiMu 账号邮箱
-                    </Label>
-                    <Input
-                      id="jimu-login-email"
-                      type="email"
-                      placeholder="例如 name@qq.com"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      disabled={isLoggingIn}
-                      className="h-10 rounded-[10px]"
-                      required
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label
-                      htmlFor="jimu-login-password"
-                      className="text-[12px]"
-                    >
-                      登录密码
-                    </Label>
-                    <div className="relative">
-                      <Input
-                        id="jimu-login-password"
-                        type={showPassword ? "text" : "password"}
-                        placeholder="输入 JiMu-API 账号密码"
-                        className="h-10 rounded-[10px] pe-9"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        disabled={isLoggingIn}
-                        required
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-fg-3 hover:text-fg-1"
-                        aria-label={showPassword ? "隐藏密码" : "显示密码"}
-                      >
-                        {showPassword ? (
-                          <EyeOff className="h-4 w-4" />
-                        ) : (
-                          <Eye className="h-4 w-4" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  <p className="m-0 text-[13px] text-fg-2">
-                    账号{" "}
-                    <span className="font-medium text-fg-1">
-                      {userEmailMasked}
-                    </span>{" "}
-                    开启了两步验证，请输入动态验证码：
-                  </p>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Input
-                      type="text"
-                      inputMode="numeric"
-                      placeholder="6 位两步验证码"
-                      value={totpCode}
-                      onChange={(e) => setTotpCode(e.target.value)}
-                      disabled={isLoggingIn}
-                      className="h-10 max-w-xs rounded-[10px] font-mono"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRequires2fa(false);
-                        setTotpCode("");
-                        setAuthError(null);
-                      }}
-                      className="text-[13px] text-fg-2 underline-offset-2 hover:text-fg-1 hover:underline"
-                    >
-                      返回重新输入账号密码
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {(authError || jimuStatusError) && (
-                <p className="m-0 rounded-[10px] bg-danger-soft px-3 py-2 text-[13px] text-danger-text">
-                  {authError ||
-                    extractErrorMessage(jimuStatusError) ||
-                    "读取登录状态失败"}
-                </p>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 bg-muted/45 px-6 py-3.5">
-              <div className="flex flex-wrap items-center gap-4 text-[13px] text-fg-2">
-                <button
-                  type="button"
-                  onClick={() => onOpenWebsite(JIMU_SITE_URL)}
-                  className="hover:text-fg-1 hover:underline"
-                >
-                  注册 / 充值
-                </button>
-                {jimuProvider && !isJimuActive && (
-                  <button
-                    type="button"
-                    onClick={() => void onSwitch(jimuProvider)}
-                    className="font-medium text-fg-1 underline-offset-2 hover:underline"
-                  >
-                    使用本地已有配置
-                  </button>
-                )}
-                {jimuProvider && (
-                  <button
-                    type="button"
-                    onClick={() => setModelsDialogOpen(true)}
-                    className="hover:text-fg-1 hover:underline"
-                  >
-                    管理模型
-                  </button>
-                )}
-              </div>
-
-              <Button
-                type="submit"
-                size="sm"
-                disabled={isLoggingIn || isJimuLoading}
-                className="h-9 gap-1.5 rounded-[10px] bg-inverse px-4 text-[13px] font-semibold text-inverse-fg hover:bg-inverse-hover"
-              >
-                {isLoggingIn ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    正在登录并拉取密钥...
-                  </>
-                ) : requires2fa ? (
-                  "验证并登录"
-                ) : (
-                  "登录 JiMu 账号并自动拉取密钥"
-                )}
-              </Button>
-            </div>
-          </form>
+          <JimuAuthPanel
+            isJimuLoading={isJimuLoading}
+            jimuStatusError={jimuStatusError}
+            jimuProvider={jimuProvider}
+            isJimuActive={isJimuActive}
+            onSwitch={onSwitch}
+            onOpenWebsite={onOpenWebsite}
+            onOpenModelsDialog={() => setModelsDialogOpen(true)}
+            onAuthSuccess={handleAuthSuccess}
+          />
         )}
       </section>
 
@@ -1164,6 +998,13 @@ export function CodexDualWorkbench({
         fetchedModels={fetchedModels}
         isFetchingModels={isFetchingModels}
         onFetchModels={fetchModels}
+      />
+
+      <JimuRechargeDialog
+        open={rechargeDialogOpen}
+        onOpenChange={setRechargeDialogOpen}
+        currentBalanceText={formatUsdBalance(jimuStatus?.user?.balance)}
+        onPaid={() => refetchJimuStatus()}
       />
 
       <Dialog open={createKeyDialogOpen} onOpenChange={setCreateKeyDialogOpen}>
