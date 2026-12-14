@@ -1,0 +1,12 @@
+{
+  "version": "1.0.2",
+  "items": [
+    {
+      "type": "new",
+      "zh": "接入 Cloudflare R2 镜像加速客户端在线更新",
+      "zh-TW": "接入 Cloudflare R2 鏡像加速用戶端線上更新",
+      "ja": "Cloudflare R2 ミラーによるオンライン更新に対応",
+      "en": "Added Cloudflare R2 mirror acceleration for in-app online updates"
+    }
+  ]
+}
