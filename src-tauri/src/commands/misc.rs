@@ -104,7 +104,7 @@ fn portable_zip_url(version: &str, arm64: bool) -> Option<String> {
     }
     let suffix = if arm64 { "-arm64" } else { "" };
     Some(format!(
-        "https://github.com/arlenops/JiMu-Now/releases/download/v{version}/JiMu_Now-v{version}-Windows{suffix}-Portable.zip"
+        "https://r2.jimu88.com/v{version}/JiMu_Now-v{version}-Windows{suffix}-Portable.zip"
     ))
 }
 
@@ -1215,11 +1215,11 @@ mod tests {
     fn portable_zip_url_matches_release_asset_names() {
         assert_eq!(
             portable_zip_url("4.0.12", false).as_deref(),
-            Some("https://github.com/arlenops/JiMu-Now/releases/download/v4.0.12/JiMu_Now-v4.0.12-Windows-Portable.zip")
+            Some("https://r2.jimu88.com/v4.0.12/JiMu_Now-v4.0.12-Windows-Portable.zip")
         );
         assert_eq!(
             portable_zip_url("v4.1.0-beta.1", true).as_deref(),
-            Some("https://github.com/arlenops/JiMu-Now/releases/download/v4.1.0-beta.1/JiMu_Now-v4.1.0-beta.1-Windows-arm64-Portable.zip")
+            Some("https://r2.jimu88.com/v4.1.0-beta.1/JiMu_Now-v4.1.0-beta.1-Windows-arm64-Portable.zip")
         );
         for bad in ["", "v", "latest", "4.0/../x", "4.0.0?x=1"] {
             assert!(portable_zip_url(bad, false).is_none(), "{bad}");
