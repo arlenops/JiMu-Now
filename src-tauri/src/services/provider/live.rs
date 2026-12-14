@@ -1438,9 +1438,12 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
     }
 
     #[cfg(not(test))]
-    if matches!(app_type, AppType::Codex) && super::validate_jimu_codex_provider(&provider).is_err() {
+    if matches!(app_type, AppType::Codex)
+        && (provider.has_official_category()
+            || super::validate_jimu_codex_provider(&provider).is_err())
+    {
         log::info!(
-            "Skipping non-JiMu Codex live config import (only Official and api.jimu88.com are allowed)"
+            "Skipping redundant/non-JiMu Codex live config import (only codex-official and api.jimu88.com are kept)"
         );
         return Ok(false);
     }

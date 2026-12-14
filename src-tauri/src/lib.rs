@@ -935,6 +935,9 @@ pub fn run() {
                 Ok(_) => {}
                 Err(e) => log::warn!("✗ Failed to seed Codex official provider: {e}"),
             }
+            if let Err(e) = app_state.db.cleanup_redundant_codex_default_official() {
+                log::warn!("✗ Failed to clean up redundant Codex default provider: {e}");
+            }
 
             {
                 let db_for_codex_history_migration = app_state.db.clone();
@@ -1323,6 +1326,7 @@ pub fn run() {
             );
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
             app.manage(app_state);
+            app.manage(services::jimu_account::JimuAccountManager::default());
             app.manage(services::kimi_oauth::KimiOAuthManager::default());
             app.manage(commands::QoderAuthState::default());
 
@@ -2027,6 +2031,13 @@ pub fn run() {
             commands::kimi_oauth_quota,
             commands::kimi_oauth_use_account,
             commands::kimi_oauth_models,
+            // JiMu-API 账号与密钥一键同步
+            commands::jimu_account_status,
+            commands::jimu_account_login,
+            commands::jimu_account_login_2fa,
+            commands::jimu_account_logout,
+            commands::jimu_account_create_key,
+            commands::jimu_account_upsert_provider,
             // Copilot OAuth commands (multi-account support)
             commands::copilot_get_models,
             commands::copilot_get_models_for_account,

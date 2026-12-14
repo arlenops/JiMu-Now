@@ -1,0 +1,19 @@
+{
+  "version": "1.0.1",
+  "items": [
+    {
+      "type": "new",
+      "zh": "新增 JiMu 账号登录、自动拉取密钥与双卡一键切换",
+      "zh-TW": "新增 JiMu 帳號登入、自動拉取金鑰與雙卡一鍵切換",
+      "ja": "JiMu アカウントログインとキー自動取得を追加",
+      "en": "Added JiMu account login, key fetch/create, and dual-card workbench"
+    },
+    {
+      "type": "fix",
+      "zh": "清理 Codex 重复导入的默认官方卡片",
+      "zh-TW": "清理 Codex 重複匯入的預設官方卡片",
+      "ja": "Codex の重複した公式インポートカードを整理",
+      "en": "Deduplicate redundant Codex default official provider import"
+    }
+  ]
+}

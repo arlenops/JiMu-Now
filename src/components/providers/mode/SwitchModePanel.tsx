@@ -36,6 +36,7 @@ import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ProviderList } from "@/components/providers/ProviderList";
+import { CodexDualWorkbench } from "@/components/providers/CodexDualWorkbench";
 import { CodexStaleClientsNotice } from "@/components/providers/CodexStaleClientsNotice";
 import {
   blockedFromRouting,
@@ -658,16 +659,31 @@ export function SwitchModePanel({
             {notices}
           </div>
         )}
-        <ProviderList
-          {...listCallbacks}
-          providers={providers}
-          currentProviderId={currentProviderId}
-          appId={app}
-          isLoading={isLoading}
-          onSwitch={(provider) => void onSwitch(provider)}
-          switchMode={switchMode}
-          searchSlot={searchSlot}
-        />
+        {app === "codex" && view === "direct" ? (
+          <CodexDualWorkbench
+            {...listCallbacks}
+            providers={providers}
+            currentProviderId={currentProviderId}
+            directId={directId}
+            activeMode={active}
+            appId={app}
+            isLoading={isLoading}
+            onSwitch={(provider, options) => void onSwitch(provider, options)}
+            switchMode={switchMode}
+            searchSlot={searchSlot}
+          />
+        ) : (
+          <ProviderList
+            {...listCallbacks}
+            providers={providers}
+            currentProviderId={currentProviderId}
+            appId={app}
+            isLoading={isLoading}
+            onSwitch={(provider) => void onSwitch(provider)}
+            switchMode={switchMode}
+            searchSlot={searchSlot}
+          />
+        )}
       </div>
 
       <ModeDialog

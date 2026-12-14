@@ -12,6 +12,14 @@ export { openclawApi } from "./openclaw";
 export { sessionsApi } from "./sessions";
 export * as authApi from "./auth";
 export * as copilotApi from "./copilot";
+export { jimuAccountApi } from "./jimuAccount";
+export type {
+  JimuAccountStatus,
+  JimuApiKeySummary,
+  JimuGroup,
+  JimuLoginResult,
+  JimuUser,
+} from "./jimuAccount";
 export type { ProviderSwitchEvent } from "./providers";
 export type { Prompt } from "./prompts";
 export type { GitHubAccount } from "./copilot";

@@ -1007,8 +1007,67 @@ impl Database {
             }
         }
 
+        if self
+            .get_current_provider(&AppType::Codex)?
+            .is_none()
+            && self.provider_exists(CODEX_OFFICIAL_PROVIDER_ID, &AppType::Codex)?
+        {
+            self.set_current_provider(&AppType::Codex, CODEX_OFFICIAL_PROVIDER_ID)?;
+            let _ = crate::settings::set_current_provider(
+                &AppType::Codex,
+                Some(CODEX_OFFICIAL_PROVIDER_ID),
+            );
+        }
+
         self.set_setting("official_providers_seeded", "true")?;
         Ok(inserted)
+    }
+
+    /// 清理早期首次启动从 `~/.codex` 自动导入产生的冗余 `default [官方]` 卡片。
+    /// 若存在 `default`（`category == "official"`、无官网地址、且无第三方 `base_url`）并已存在 `codex-official`，
+    /// 则迁移当前激活状态至 `codex-official` 并删除 `default`。
+    pub fn cleanup_redundant_codex_default_official(&self) -> Result<bool, AppError> {
+        use crate::database::dao::providers_seed::CODEX_OFFICIAL_PROVIDER_ID;
+
+        if !self.provider_exists(CODEX_OFFICIAL_PROVIDER_ID, &AppType::Codex)? {
+            return Ok(false);
+        }
+        let Some(default_provider) = self.get_provider_by_id("default", &AppType::Codex)? else {
+            return Ok(false);
+        };
+        if !default_provider.has_official_category()
+            || default_provider
+                .website_url
+                .as_deref()
+                .is_some_and(|u| !u.trim().is_empty())
+        {
+            return Ok(false);
+        }
+        let cfg_text = default_provider
+            .settings_config
+            .get("config")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        if crate::codex_config::extract_codex_base_url(cfg_text)
+            .is_some_and(|u| !u.trim().is_empty())
+        {
+            return Ok(false);
+        }
+
+        let current_id = self.get_current_provider(&AppType::Codex)?;
+        let direct_ptr = crate::settings::get_current_provider(&AppType::Codex);
+        if current_id.as_deref() == Some("default") || current_id.is_none() {
+            self.set_current_provider(&AppType::Codex, CODEX_OFFICIAL_PROVIDER_ID)?;
+        }
+        if direct_ptr.as_deref() == Some("default") || direct_ptr.is_none() {
+            crate::settings::set_current_provider(
+                &AppType::Codex,
+                Some(CODEX_OFFICIAL_PROVIDER_ID),
+            )?;
+        }
+        self.delete_provider(&AppType::Codex, "default")?;
+        log::info!("✓ Cleaned up redundant Codex 'default' official provider");
+        Ok(true)
     }
 
     /// 按 id 兜底插入单条 official seed（仅当目标表中该 id 不存在时插入）。
