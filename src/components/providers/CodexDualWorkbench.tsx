@@ -43,7 +43,11 @@ import {
 } from "@/components/ui/select";
 import { useCodexOauth } from "@/components/providers/forms/hooks/useCodexOauth";
 import type { SwitchModeProps } from "@/components/providers/ProviderList";
-import { CodexInlineModelList } from "@/components/providers/CodexInlineModelList";
+import {
+  CodexModelQuickField,
+  CodexModelsDialog,
+  useCodexFetchedModels,
+} from "@/components/providers/CodexInlineModelList";
 
 const JIMU_SITE_URL = "https://api.jimu88.com";
 const OPENAI_OFFICIAL_URL = "https://chatgpt.com/codex";
@@ -196,6 +200,10 @@ export function CodexDualWorkbench({
   const [isApplying, setIsApplying] = useState(false);
   const [selectedKeyId, setSelectedKeyId] = useState<number | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
+  const [modelsDialogOpen, setModelsDialogOpen] = useState(false);
+
+  const { fetchedModels, isFetchingModels, fetchModels } =
+    useCodexFetchedModels(jimuProvider);
 
   const usableKeys = useMemo(() => {
     const all = jimuStatus?.keys ?? [];
@@ -502,143 +510,161 @@ export function CodexDualWorkbench({
               </div>
             </div>
 
-            {/* API 密钥选择区 */}
-            <div className="border-t border-border/70 px-6 py-5">
-              {usableKeys.length > 0 ? (
-                <div className="flex flex-col gap-2.5">
-                  <div className="flex flex-wrap items-baseline gap-2">
-                    <Label
-                      htmlFor="jimu-key-select"
-                      className="text-[13px] font-semibold text-fg-1"
-                    >
-                      API 密钥
-                    </Label>
-                    <span className="text-[12px] text-fg-3">
-                      自动拉取 · {usableKeys.length} 个可用
-                    </span>
-                    <button
-                      type="button"
-                      disabled={isCreatingKey || isApplying}
-                      onClick={() => void handleCreateKey(false)}
-                      className="ms-auto inline-flex items-center gap-1 text-[13px] font-medium text-fg-2 transition-colors hover:text-fg-1 disabled:opacity-50"
-                    >
-                      {isCreatingKey ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Plus className="h-3.5 w-3.5" />
-                      )}
-                      新建密钥
-                    </button>
-                  </div>
-
-                  <Select
-                    value={
-                      effectiveKeyId != null ? String(effectiveKeyId) : undefined
-                    }
-                    onValueChange={(val) => setSelectedKeyId(Number(val))}
-                  >
-                    <SelectTrigger
-                      id="jimu-key-select"
-                      className="h-12 w-full rounded-[12px] border-border bg-surface px-3.5 text-fg-1 hover:bg-subtle"
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <KeyRound className="h-4 w-4 shrink-0 text-fg-3" />
-                        <SelectValue placeholder="选择一个 JiMu 密钥">
-                          {selectedKey && (
-                            <span className="flex min-w-0 items-center gap-2.5">
-                              <span className="truncate font-semibold text-fg-1">
-                                {selectedKey.name}
-                              </span>
-                              <span className="shrink-0 font-mono text-[13px] text-fg-2">
-                                {selectedKey.keyMasked}
-                              </span>
-                              {selectedKey.rateMultiplier != null && (
-                                <span className="shrink-0 rounded-[6px] bg-subtle px-2 py-[1px] text-[12px] text-fg-2">
-                                  {selectedKey.rateMultiplier}×
-                                </span>
-                              )}
-                              {selectedKey.groupName && (
-                                <span className="hidden shrink-0 rounded-[6px] bg-subtle px-2 py-[1px] text-[11px] text-fg-3 sm:inline">
-                                  {selectedKey.groupName}
-                                </span>
-                              )}
-                            </span>
-                          )}
-                        </SelectValue>
-                      </div>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {usableKeys.map((item) => (
-                        <SelectItem key={item.id} value={String(item.id)}>
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <span className="font-semibold text-fg-1">
-                              {item.name}
-                            </span>
-                            <span className="font-mono text-[13px] text-fg-2">
-                              {item.keyMasked}
-                            </span>
-                            {item.rateMultiplier != null && (
-                              <span className="rounded-[6px] bg-subtle px-2 py-[1px] text-[12px] text-fg-2">
-                                {item.rateMultiplier}×
-                              </span>
-                            )}
-                            {item.groupName && (
-                              <span className="rounded-[6px] bg-subtle px-2 py-[1px] text-[11px] text-fg-3">
-                                {item.groupName}
-                              </span>
-                            )}
-                          </div>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              ) : (
-                <div className="space-y-3 rounded-[12px] border border-dashed border-border-strong bg-muted/35 p-4">
-                  <div className="flex items-center gap-2 text-[14px] font-medium text-fg-1">
-                    <KeyRound className="h-4 w-4 text-fg-2" />
-                    当前账号下暂无可用 API 密钥
-                  </div>
-                  <p className="m-0 text-[13px] text-fg-3">
-                    点击下方按钮可自动为你创建专属 Codex 密钥并立即应用生效。
-                  </p>
-                  {preferredGroups.length > 1 && (
-                    <div className="space-y-1.5">
+            {/* API 密钥 & 模型双列选择区 */}
+            <div className="grid grid-cols-1 items-start gap-5 border-t border-border/70 px-6 py-5 md:grid-cols-2">
+              <div className="min-w-0">
+                {usableKeys.length > 0 ? (
+                  <div className="flex flex-col gap-2.5">
+                    <div className="flex flex-wrap items-baseline gap-2">
                       <Label
-                        htmlFor="jimu-group-select"
-                        className="text-[12px] text-fg-2"
+                        htmlFor="jimu-key-select"
+                        className="text-[13px] font-semibold text-fg-1"
                       >
-                        选择分组
+                        API 密钥
                       </Label>
-                      <Select
-                        value={
-                          selectedGroupId != null
-                            ? String(selectedGroupId)
-                            : undefined
-                        }
-                        onValueChange={(val) => setSelectedGroupId(Number(val))}
+                      <span className="text-[12px] text-fg-3">
+                        自动拉取 · {usableKeys.length} 个可用
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isCreatingKey || isApplying}
+                        onClick={() => void handleCreateKey(false)}
+                        className="ms-auto inline-flex items-center gap-1 text-[13px] font-medium text-fg-2 transition-colors hover:text-fg-1 disabled:opacity-50"
                       >
-                        <SelectTrigger
-                          id="jimu-group-select"
-                          className="h-10 rounded-[10px] border-border bg-surface"
-                        >
-                          <SelectValue placeholder="选择可用分组" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {preferredGroups.map((g) => (
-                            <SelectItem key={g.id} value={String(g.id)}>
-                              {g.name}
-                              {g.rateMultiplier
-                                ? ` (${g.rateMultiplier}×)`
-                                : ""}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                        {isCreatingKey ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Plus className="h-3.5 w-3.5" />
+                        )}
+                        新建密钥
+                      </button>
                     </div>
-                  )}
-                </div>
-              )}
+
+                    <Select
+                      value={
+                        effectiveKeyId != null
+                          ? String(effectiveKeyId)
+                          : undefined
+                      }
+                      onValueChange={(val) => setSelectedKeyId(Number(val))}
+                    >
+                      <SelectTrigger
+                        id="jimu-key-select"
+                        className="h-12 w-full rounded-[12px] border-border bg-surface px-3.5 text-fg-1 hover:bg-subtle"
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                          <KeyRound className="h-4 w-4 shrink-0 text-fg-3" />
+                          <SelectValue placeholder="选择一个 JiMu 密钥">
+                            {selectedKey && (
+                              <span className="flex min-w-0 items-center gap-2">
+                                <span className="truncate font-semibold text-fg-1">
+                                  {selectedKey.name}
+                                </span>
+                                <span className="shrink-0 font-mono text-[13px] text-fg-2">
+                                  {selectedKey.keyMasked}
+                                </span>
+                                {selectedKey.rateMultiplier != null && (
+                                  <span className="shrink-0 rounded-[6px] bg-subtle px-2 py-[1px] text-[12px] text-fg-2">
+                                    {selectedKey.rateMultiplier}×
+                                  </span>
+                                )}
+                                {selectedKey.groupName &&
+                                  selectedKey.groupName !== selectedKey.name && (
+                                    <span className="hidden max-w-[88px] shrink-0 truncate rounded-[6px] bg-subtle px-2 py-[1px] text-[11px] text-fg-3 xl:inline">
+                                      {selectedKey.groupName}
+                                    </span>
+                                  )}
+                              </span>
+                            )}
+                          </SelectValue>
+                        </div>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {usableKeys.map((item) => (
+                          <SelectItem key={item.id} value={String(item.id)}>
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <span className="font-semibold text-fg-1">
+                                {item.name}
+                              </span>
+                              <span className="font-mono text-[13px] text-fg-2">
+                                {item.keyMasked}
+                              </span>
+                              {item.rateMultiplier != null && (
+                                <span className="rounded-[6px] bg-subtle px-2 py-[1px] text-[12px] text-fg-2">
+                                  {item.rateMultiplier}×
+                                </span>
+                              )}
+                              {item.groupName && (
+                                <span className="rounded-[6px] bg-subtle px-2 py-[1px] text-[11px] text-fg-3">
+                                  {item.groupName}
+                                </span>
+                              )}
+                            </div>
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : (
+                  <div className="space-y-3 rounded-[12px] border border-dashed border-border-strong bg-muted/35 p-4">
+                    <div className="flex items-center gap-2 text-[14px] font-medium text-fg-1">
+                      <KeyRound className="h-4 w-4 text-fg-2" />
+                      当前账号下暂无可用 API 密钥
+                    </div>
+                    <p className="m-0 text-[13px] text-fg-3">
+                      点击下方按钮可自动为你创建专属 Codex 密钥并立即应用生效。
+                    </p>
+                    {preferredGroups.length > 1 && (
+                      <div className="space-y-1.5">
+                        <Label
+                          htmlFor="jimu-group-select"
+                          className="text-[12px] text-fg-2"
+                        >
+                          选择分组
+                        </Label>
+                        <Select
+                          value={
+                            selectedGroupId != null
+                              ? String(selectedGroupId)
+                              : undefined
+                          }
+                          onValueChange={(val) =>
+                            setSelectedGroupId(Number(val))
+                          }
+                        >
+                          <SelectTrigger
+                            id="jimu-group-select"
+                            className="h-10 rounded-[10px] border-border bg-surface"
+                          >
+                            <SelectValue placeholder="选择可用分组" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {preferredGroups.map((g) => (
+                              <SelectItem key={g.id} value={String(g.id)}>
+                                {g.name}
+                                {g.rateMultiplier
+                                  ? ` (${g.rateMultiplier}×)`
+                                  : ""}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="min-w-0">
+                <CodexModelQuickField
+                  provider={jimuProvider}
+                  appId={appId}
+                  fetchedModels={fetchedModels}
+                  isFetchingModels={isFetchingModels}
+                  onFetchModels={fetchModels}
+                  onOpenManager={() => setModelsDialogOpen(true)}
+                />
+              </div>
             </div>
 
             {/* 底部状态与一键应用条 */}
@@ -812,6 +838,15 @@ export function CodexDualWorkbench({
                     使用本地已有配置
                   </button>
                 )}
+                {jimuProvider && (
+                  <button
+                    type="button"
+                    onClick={() => setModelsDialogOpen(true)}
+                    className="hover:text-fg-1 hover:underline"
+                  >
+                    管理模型
+                  </button>
+                )}
               </div>
 
               <Button
@@ -835,13 +870,6 @@ export function CodexDualWorkbench({
           </form>
         )}
       </section>
-
-      {/* 拉出的内联模型列表 */}
-      <CodexInlineModelList
-        provider={jimuProvider}
-        appId={appId}
-        providerLabel="JiMu-API"
-      />
 
       {/* 其他线路分隔线 */}
       <div className="mt-1 flex items-center gap-2.5">
@@ -1060,6 +1088,17 @@ export function CodexDualWorkbench({
           )}
         </div>
       </section>
+
+      <CodexModelsDialog
+        open={modelsDialogOpen}
+        onOpenChange={setModelsDialogOpen}
+        provider={jimuProvider}
+        appId={appId}
+        providerLabel="JiMu-API"
+        fetchedModels={fetchedModels}
+        isFetchingModels={isFetchingModels}
+        onFetchModels={fetchModels}
+      />
     </div>
   );
 }

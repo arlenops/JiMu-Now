@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Download, ListChecks, Loader2, RefreshCw } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, type ButtonProps } from "@/components/ui/button";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { SearchField } from "@/components/ui/search-field";
@@ -39,9 +39,10 @@ interface FetchedModelPickerProps {
    * 和加入后补参数用的是同一套查法，看到的就是会补进去的值。
    */
   metadataSource?: ModelMetadataSourceProps;
-  /** 可选自定义触发按钮样式与文案（不传时沿用默认弹窗触发形态） */
+  /** 可选自定义触发按钮样式、变体与文案（不传时沿用默认弹窗触发形态） */
   triggerClassName?: string;
   triggerLabel?: string;
+  triggerVariant?: ButtonProps["variant"];
 }
 
 /** 窗口按 2 的幂整除时用 1024 进位（262144 → 256K），否则按 1000（200000 → 200K）。 */
@@ -70,6 +71,7 @@ export function FetchedModelPicker({
   metadataSource,
   triggerClassName,
   triggerLabel,
+  triggerVariant = "outline",
 }: FetchedModelPickerProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -93,7 +95,7 @@ export function FetchedModelPicker({
     <>
       <Button
         type="button"
-        variant="outline"
+        variant={triggerVariant}
         size="sm"
         onClick={hasModels ? () => setOpen(true) : startFetch}
         disabled={isFetching}
@@ -143,7 +145,7 @@ function FetchedModelPickerBody({
   metadataSource,
 }: Omit<
   FetchedModelPickerProps,
-  "onApply" | "triggerClassName" | "triggerLabel"
+  "onApply" | "triggerClassName" | "triggerLabel" | "triggerVariant"
 > & {
   onApply: (selection: FetchedModelSelection) => void;
   onCancel: () => void;

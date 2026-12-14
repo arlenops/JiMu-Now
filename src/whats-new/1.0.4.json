@@ -1,0 +1,26 @@
+{
+  "version": "1.0.4",
+  "items": [
+    {
+      "type": "improve",
+      "zh": "重构左侧边栏布局：加宽导航栏、合并扩展区并优化用量统计紧凑徽章",
+      "zh-TW": "重構左側邊欄佈局：加寬導航欄、合併擴展區並最佳化用量統計精簡徽章",
+      "ja": "左サイドバーを刷新し、拡張セクションの統合と利用量バッジを最適化",
+      "en": "Redesigned left sidebar with wider 232px width, unified navigation, and compact usage pill"
+    },
+    {
+      "type": "improve",
+      "zh": "精简 Codex 顶部标题栏，移除冗余的直连状态胶囊徽章",
+      "zh-TW": "精簡 Codex 頂部標題欄，移除多餘的直連狀態膠囊徽章",
+      "ja": "Codex ヘッダーから冗長な接続ステータスバッジを削除し画面をすっきり整理",
+      "en": "Removed redundant connection status pill from the Codex page header"
+    },
+    {
+      "type": "new",
+      "zh": "JiMu-API 卡片改为左密钥、右模型双列快捷切换，并将模型获取与详细编辑移入弹窗",
+      "zh-TW": "JiMu-API 卡片改為左金鑰、右模型雙欄快捷切換，並將模型取得與詳細編輯移入彈窗",
+      "ja": "JiMu-API カードを左キー・右モデルの 2 列構成にし、モデル取得・編集をモーダル化",
+      "en": "Updated JiMu-API card to a side-by-side API Key & Model layout with popup model management"
+    }
+  ]
+}

@@ -59,16 +59,23 @@ const renderSidebar = (settings: Partial<Settings>) => {
 
 describe("sidebar Today label", () => {
   it.each([
-    [undefined, "nav.today:$47.20"],
-    [["tokens"], "nav.today:120M"],
-    [["requests"], "nav.today:nav.todayRequests:663"],
-    [["hitRate"], "nav.today:nav.todayHitRate:98.6%"],
-  ])("shows %s", (items, label) => {
+    [undefined, "$47.20", "nav.today:$47.20"],
+    [["tokens"], "120M", "nav.today:120M"],
+    [["requests"], "nav.todayRequests:663", "nav.today:nav.todayRequests:663"],
+    [
+      ["hitRate"],
+      "nav.todayHitRate:98.6%",
+      "nav.today:nav.todayHitRate:98.6%",
+    ],
+  ])("shows %s", (items, pillText, fullLabel) => {
     status.todayCost = 47.2;
     status.todayTokens = 120_400_000;
     status.todayRequests = 663;
     renderSidebar({ usageDisplay: { sidebarTodayItems: items } });
-    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.getByText(pillText)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: `nav.usage · ${fullLabel}` }),
+    ).toBeInTheDocument();
   });
 
   it("stacks only the numbers when showing two items", async () => {
@@ -101,7 +108,10 @@ describe("sidebar Today label", () => {
     status.todayCost = 0;
     status.todayTokens = 5_000;
     renderSidebar({ usageDisplay: { sidebarTodayItems: ["cost", "tokens"] } });
-    expect(screen.getByText("nav.today:5,000")).toBeInTheDocument();
+    expect(screen.getByText("5,000")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "nav.usage · nav.today:5,000" }),
+    ).toBeInTheDocument();
   });
 
   it("leaves out the hit rate before the first request of the day", () => {

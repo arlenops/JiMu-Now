@@ -131,18 +131,17 @@ function SidebarTopBar({
     </HoverTip>
   );
 
-  // macOS 展开：顶条只放红绿灯；下面一行贴近红绿灯放 logo + 名字，收起箭头放在这一行最右边
+  // macOS 展开：顶条只放红绿灯；下面一行放置较大品牌 logo + 名字，收起箭头放在这一行最右边
   if (!collapsed && isMac()) {
     return (
       <>
         <div
-          className="h-11 shrink-0"
+          className="h-9 shrink-0"
           {...DRAG_REGION_ATTR}
           style={DRAG_REGION_STYLE as React.CSSProperties}
         />
-        {/* 品牌区与导航之间不画分隔线：靠侧栏底色和留白分开，免得和右侧页头下边框近似平行却差 11px */}
         <div
-          className="-mt-[18px] mb-2 flex h-9 shrink-0 items-center gap-2 pe-2 ps-4"
+          className="mb-2 flex h-10 shrink-0 items-center gap-2.5 pe-3 ps-4"
           {...DRAG_REGION_ATTR}
           style={DRAG_REGION_STYLE as React.CSSProperties}
         >
@@ -150,9 +149,9 @@ function SidebarTopBar({
             src={appLogo}
             alt=""
             draggable={false}
-            className="pointer-events-none h-5 w-5 shrink-0 rounded"
+            className="pointer-events-none h-7 w-7 shrink-0 rounded-[8px]"
           />
-          <span className="pointer-events-none me-auto min-w-0 truncate text-strong font-semibold text-fg-1">
+          <span className="pointer-events-none me-auto min-w-0 truncate text-[15px] font-bold tracking-[-0.01em] text-fg-1">
             JiMu_Now
           </span>
           {toggleButton}
@@ -181,8 +180,8 @@ function SidebarTopBar({
   return (
     <div
       className={cn(
-        "flex h-11 shrink-0 items-center gap-0.5 px-2",
-        collapsed ? "justify-center" : "justify-end",
+        "flex shrink-0 items-center gap-0.5",
+        collapsed ? "h-11 justify-center px-2" : "h-[52px] justify-end px-3.5",
       )}
       {...DRAG_REGION_ATTR}
       style={DRAG_REGION_STYLE as React.CSSProperties}
@@ -190,14 +189,14 @@ function SidebarTopBar({
       {!collapsed && !isMac() && (
         // 左上角品牌（Windows / Linux）：图标 + 名字。macOS 左上角留给红绿灯，不放。
         // 图片不接收指针事件，拖它也是在拖窗口
-        <span className="pointer-events-none me-auto flex min-w-0 items-center gap-2 ps-1.5">
+        <span className="pointer-events-none me-auto flex min-w-0 items-center gap-2.5 ps-1">
           <img
             src={appLogo}
             alt=""
             draggable={false}
-            className="h-[22px] w-[22px] shrink-0 rounded"
+            className="h-7 w-7 shrink-0 rounded-[8px]"
           />
-          <span className="truncate text-strong font-semibold text-fg-1">
+          <span className="truncate text-[15px] font-bold tracking-[-0.01em] text-fg-1">
             JiMu_Now
           </span>
         </span>
@@ -264,7 +263,7 @@ function MainDirectory({
     todayValues.length > 0
       ? t("nav.today", { value: todayValues.join(" · ") })
       : undefined;
-  const todayTrailing = todayValues.length > 1 ? todayValues : todayText;
+  const todayTrailing = todayValues.length > 0 ? todayValues : undefined;
 
   const globals: {
     page: GlobalPage;
@@ -301,95 +300,129 @@ function MainDirectory({
     <>
       <div
         className={cn(
-          "flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden pb-2 pt-0.5",
-          // 图标轨只有 72 宽，放不下滚动条
-          collapsed && "no-scrollbar",
+          "flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden",
+          // 图标轨只有 52–80 宽，放不下滚动条
+          collapsed ? "pb-2 pt-0.5 no-scrollbar" : "gap-6 px-3.5 pb-4 pt-2",
         )}
       >
-        <div
-          role="group"
-          aria-label={t("nav.appsGroup")}
-          data-tour="apps"
-          className="flex shrink-0 flex-col"
-        >
-          {apps.map((app) => (
-            <AppNavItem
-              key={app}
-              app={app}
-              collapsed={collapsed}
-              selected={onAppPage && activeApp === app}
-              status={appStatus(app)}
-              onSelect={() => onSelectApp(app)}
-            />
-          ))}
+        <div>
+          {!collapsed && (
+            <div className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-[0.06em] text-fg-3">
+              工具
+            </div>
+          )}
+          <div
+            role="group"
+            aria-label={t("nav.appsGroup")}
+            data-tour="apps"
+            className="flex shrink-0 flex-col gap-0.5"
+          >
+            {apps.map((app) => (
+              <AppNavItem
+                key={app}
+                app={app}
+                collapsed={collapsed}
+                selected={onAppPage && activeApp === app}
+                status={appStatus(app)}
+                onSelect={() => onSelectApp(app)}
+              />
+            ))}
+          </div>
+        </div>
+
+        {collapsed && (
+          <div className="mx-auto my-1.5 h-px w-rail-item shrink-0 bg-border" />
+        )}
+
+        <div>
+          {!collapsed && (
+            <div className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-[0.06em] text-fg-3">
+              扩展
+            </div>
+          )}
+          <div className="flex shrink-0 flex-col gap-0.5">
+            {globals.map((item) => (
+              <NavItem
+                key={item.page}
+                collapsed={collapsed}
+                selected={isGlobalSelected(item.page)}
+                icon={item.icon}
+                label={item.label}
+                trailing={item.trailing}
+                trailingLabel={item.trailingLabel}
+                alert={item.alert}
+                tourAnchor={`nav-${item.page}` as TourAnchor}
+                onClick={() => onSelectPage(item.page)}
+              />
+            ))}
+          </div>
         </div>
       </div>
 
-      <div
-        className={cn(
-          "h-px shrink-0 bg-border",
-          collapsed ? "mx-auto my-1.5 w-rail-item" : "mx-4 mb-1.5 mt-0.5",
-        )}
-      />
-
-      <div className="flex shrink-0 flex-col">
-        {globals.map((item) => (
-          <NavItem
-            key={item.page}
-            collapsed={collapsed}
-            selected={isGlobalSelected(item.page)}
-            icon={item.icon}
-            label={item.label}
-            trailing={item.trailing}
-            trailingLabel={item.trailingLabel}
-            alert={item.alert}
-            tourAnchor={`nav-${item.page}` as TourAnchor}
-            onClick={() => onSelectPage(item.page)}
-          />
-        ))}
-      </div>
-
-      {/* 和上面那条分隔线同样缩进、上下各留 6px，选中的最后一项不会贴着线 */}
-      <div
-        className={cn(
-          "my-1.5 h-px shrink-0 bg-border",
-          collapsed ? "mx-auto w-rail-item" : "mx-4",
-        )}
-      />
-
-      <div
-        className={cn(
-          "flex shrink-0 pb-2",
-          // 收起时竖排，和上面全局项一样无间隙
-          collapsed ? "flex-col" : "gap-1 px-2",
-        )}
-      >
-        <NavItem
-          collapsed={collapsed}
-          compact={!collapsed}
-          selected={view === "apps"}
-          icon={LayoutGrid}
-          label={t("nav.apps")}
-          title={
-            appsUpdateAvailable ? t("nav.appsHasUpdate") : t("nav.appsTitle")
-          }
-          dot={appsUpdateAvailable}
-          tourAnchor="nav-apps"
-          onClick={() => onSelectPage("apps")}
-        />
-        <NavItem
-          collapsed={collapsed}
-          compact={!collapsed}
-          selected={false}
-          icon={Settings}
-          label={t("nav.settings")}
-          title={hasUpdate ? t("nav.settingsHasUpdate") : t("nav.settings")}
-          dot={hasUpdate}
-          dotTone="success"
-          tourAnchor="nav-settings"
-          onClick={() => onSelectPage("settings")}
-        />
-      </div>
+      {collapsed ? (
+        <>
+          <div className="mx-auto my-1.5 h-px w-rail-item shrink-0 bg-border" />
+          <div className="flex shrink-0 flex-col pb-2">
+            <NavItem
+              collapsed={collapsed}
+              selected={view === "apps"}
+              icon={LayoutGrid}
+              label={t("nav.apps")}
+              title={
+                appsUpdateAvailable
+                  ? t("nav.appsHasUpdate")
+                  : t("nav.appsTitle")
+              }
+              dot={appsUpdateAvailable}
+              tourAnchor="nav-apps"
+              onClick={() => onSelectPage("apps")}
+            />
+            <NavItem
+              collapsed={collapsed}
+              selected={false}
+              icon={Settings}
+              label={t("nav.settings")}
+              title={hasUpdate ? t("nav.settingsHasUpdate") : t("nav.settings")}
+              dot={hasUpdate}
+              dotTone="success"
+              tourAnchor="nav-settings"
+              onClick={() => onSelectPage("settings")}
+            />
+          </div>
+        </>
+      ) : (
+        <div className="mt-auto shrink-0 px-3.5 pb-3">
+          <div className="flex gap-1 border-t border-border pt-3">
+            <NavItem
+              collapsed={false}
+              compact
+              selected={view === "apps"}
+              icon={LayoutGrid}
+              label={t("nav.apps")}
+              title={
+                appsUpdateAvailable
+                  ? t("nav.appsHasUpdate")
+                  : t("nav.appsTitle")
+              }
+              dot={appsUpdateAvailable}
+              tourAnchor="nav-apps"
+              onClick={() => onSelectPage("apps")}
+            />
+            <NavItem
+              collapsed={false}
+              compact
+              selected={false}
+              icon={Settings}
+              label={t("nav.settings")}
+              title={hasUpdate ? t("nav.settingsHasUpdate") : t("nav.settings")}
+              dot={hasUpdate}
+              dotTone="success"
+              tourAnchor="nav-settings"
+              onClick={() => onSelectPage("settings")}
+            />
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -440,9 +473,10 @@ function AppNavItem({
     : modeName
       ? `${name} · ${modeName}`
       : name;
-  const badgeBg = selected ? "bg-selected" : "bg-sidebar";
+  const badgeBg = selected ? "bg-surface" : "bg-sidebar";
 
   if (collapsed) {
+    const collapsedBadgeBg = selected ? "bg-selected" : "bg-sidebar";
     const marker = status.alert
       ? { className: "bg-danger text-action-fg", icon: AlertGlyph }
       : status.mode === "stack"
@@ -463,7 +497,7 @@ function AppNavItem({
           )}
         >
           <span className="relative flex">
-            <AppGlyph app={app} size={20} badgeClassName={badgeBg} />
+            <AppGlyph app={app} size={20} badgeClassName={collapsedBadgeBg} />
             {marker && (
               <span
                 aria-hidden="true"
@@ -488,8 +522,10 @@ function AppNavItem({
       onClick={onSelect}
       aria-current={selected ? "page" : undefined}
       className={cn(
-        "mx-2 flex h-nav-row w-[184px] shrink-0 items-center gap-2 rounded-control px-2 text-start transition-colors hover:bg-subtle",
-        selected && "bg-selected font-medium hover:bg-selected",
+        "flex h-[38px] w-full shrink-0 items-center gap-2.5 rounded-[10px] border px-2.5 text-start text-[14px] transition-colors",
+        selected
+          ? "border-border bg-surface font-semibold text-fg-1 shadow-[0_1px_2px_rgba(24,24,27,0.05)]"
+          : "border-transparent font-medium text-fg-2 hover:bg-subtle hover:text-fg-1",
       )}
     >
       <AppGlyph app={app} size={16} badgeClassName={badgeBg} />
@@ -573,7 +609,13 @@ function NavItem({
   tourAnchor?: TourAnchor;
   onClick: () => void;
 }) {
-  const ring = selected ? "border-selected" : "border-sidebar";
+  const ring = collapsed
+    ? selected
+      ? "border-selected"
+      : "border-sidebar"
+    : selected
+      ? "border-surface"
+      : "border-sidebar";
   const dotFill = dotTone === "success" ? "bg-success" : "bg-fg-1";
   const trailingLines =
     trailing == null ? [] : Array.isArray(trailing) ? trailing : [trailing];
@@ -585,8 +627,22 @@ function NavItem({
     .filter(Boolean)
     .join(" · ");
   const glyph = (size: number) => (
-    <span aria-hidden="true" className="relative flex shrink-0 text-fg-2">
-      <Icon className={size === 20 ? "h-5 w-5" : "h-[18px] w-[18px]"} />
+    <span
+      aria-hidden="true"
+      className={cn(
+        "relative flex shrink-0",
+        selected && !collapsed ? "text-fg-1" : "text-fg-2",
+      )}
+    >
+      <Icon
+        className={
+          size === 20
+            ? "h-5 w-5"
+            : collapsed
+              ? "h-[18px] w-[18px]"
+              : "h-4 w-4"
+        }
+      />
       {dot && (collapsed || !endDot) && (
         <span
           className={cn(
@@ -654,35 +710,37 @@ function NavItem({
         aria-current={selected ? "page" : undefined}
         data-tour={tourAnchor}
         className={cn(
-          "flex h-nav-row shrink-0 items-center gap-2 rounded-control px-2 text-start transition-colors hover:bg-subtle",
-          // 底栏两项按各自文字分宽度：「Apps」这类短词不必占满一半，长词（Optionen、Настройки）才放得下
-          compact ? "min-w-0 flex-auto shrink" : "mx-2 w-[184px]",
-          selected && "bg-selected font-medium hover:bg-selected",
+          "flex h-9 shrink-0 items-center rounded-[10px] border text-[14px] transition-colors",
+          compact
+            ? "min-w-0 flex-1 justify-center gap-2 px-2 text-center"
+            : "w-full gap-2.5 px-2.5 text-start",
+          selected
+            ? "border-border bg-surface font-semibold text-fg-1 shadow-[0_1px_2px_rgba(24,24,27,0.05)]"
+            : "border-transparent font-normal text-fg-2 hover:bg-subtle hover:text-fg-1",
         )}
       >
         {glyph(18)}
-        {trailingLines.length === 0 ? (
-          <span className="min-w-0 flex-1 truncate">{label}</span>
+        {compact ? (
+          <span className="truncate">{label}</span>
         ) : (
-          <>
-            {/* 有行尾小字时名字不让：放不下就让小字折行（两行正好塞进 28px 的行高）。
-                裸文字贴着行内距会比模式标签的字更靠边，右边让出标签的 px-1.5 和它对齐 */}
-            <span className="shrink-0 grow">{label}</span>
-            <span className="min-w-0 pe-1.5 text-end text-caption leading-[13px] tabular-nums text-fg-3">
-              {trailingLines.map((line) => (
-                <span
-                  key={line}
-                  className={
-                    trailingLines.length > 1
-                      ? "block whitespace-nowrap"
-                      : undefined
-                  }
-                >
-                  {line}
-                </span>
-              ))}
-            </span>
-          </>
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+        )}
+        {!compact && trailingLines.length > 0 && (
+          <span
+            className={cn(
+              "flex shrink-0 items-end gap-1",
+              trailingLines.length > 1 && "flex-col gap-0.5",
+            )}
+          >
+            {trailingLines.map((line) => (
+              <span
+                key={line}
+                className="whitespace-nowrap rounded-[6px] bg-selected px-1.5 py-[1px] font-mono text-[11px] leading-[15px] tabular-nums text-fg-2"
+              >
+                {line}
+              </span>
+            ))}
+          </span>
         )}
         {alert && (
           <span
@@ -739,24 +797,29 @@ function SettingsDirectory({
           onClick={onExitSettings}
         />
       ) : (
-        <button
-          type="button"
-          onClick={onExitSettings}
-          className="mx-2 flex h-nav-row w-[184px] shrink-0 items-center gap-2 rounded-control px-2 text-start text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
-        >
-          <ArrowLeft className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-          {t("nav.back")}
-        </button>
+        <div className="px-3.5">
+          <button
+            type="button"
+            onClick={onExitSettings}
+            className="flex h-9 w-full shrink-0 items-center gap-2.5 rounded-[10px] px-2.5 text-start text-[14px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+          >
+            <ArrowLeft className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+            {t("nav.back")}
+          </button>
+        </div>
       )}
       {!collapsed && (
-        <div className="mt-3 px-4 pb-1 text-badge text-fg-3">
+        <div className="mt-4 px-6 pb-1.5 text-[11px] font-semibold tracking-[0.06em] text-fg-3">
           {t("nav.settings")}
         </div>
       )}
       <div
         role="group"
         aria-label={t("nav.settings")}
-        className={cn("flex min-h-0 flex-1 flex-col", collapsed && "mt-2")}
+        className={cn(
+          "flex min-h-0 flex-1 flex-col gap-0.5",
+          collapsed ? "mt-2" : "px-3.5",
+        )}
       >
         {SETTINGS_ITEMS.map(({ section, icon }) => (
           <NavItem

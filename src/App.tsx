@@ -1531,9 +1531,13 @@ function App() {
       variant="app"
       icon={<AppGlyph app={activeApp} size={20} badgeClassName="bg-app" />}
       title={APP_DISPLAY_NAME[activeApp]}
-      truncateTitle={currentView === "providers" && Boolean(modeAppId)}
+      truncateTitle={
+        currentView === "providers" &&
+        Boolean(modeAppId) &&
+        activeApp !== "codex"
+      }
       titleExtra={
-        currentView === "providers" && modeAppId ? (
+        currentView === "providers" && modeAppId && activeApp !== "codex" ? (
           <div
             ref={setConnectionStatusSlot}
             className="ms-2 flex min-w-0 max-w-[280px] items-center"
@@ -1683,7 +1687,7 @@ function App() {
         <SwitchModePanel
           key={modeAppId}
           app={modeAppId}
-          statusSlot={connectionStatusSlot}
+          statusSlot={activeApp === "codex" ? null : connectionStatusSlot}
           providers={providers}
           currentProviderId={currentProviderId}
           isLoading={isLoading}

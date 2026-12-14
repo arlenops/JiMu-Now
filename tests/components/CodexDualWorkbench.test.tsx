@@ -153,7 +153,7 @@ describe("CodexDualWorkbench", () => {
     );
   });
 
-  it("renders stacked JiMu-API metrics, inline model catalog, and OpenAI Official section", async () => {
+  it("renders stacked JiMu-API card with side-by-side key & model fields, popup-only model dialog, and OpenAI Official section", async () => {
     renderWorkbench();
 
     const activeSection = screen.getByRole("region", { name: "当前线路" });
@@ -173,14 +173,23 @@ describe("CodexDualWorkbench", () => {
       within(activeSection).getByText("已写入本地并生效"),
     ).toBeInTheDocument();
 
-    const modelSection = screen.getByRole("region", { name: "模型列表" });
+    expect(within(activeSection).getByText("已配置 1 个")).toBeInTheDocument();
     expect(
-      within(modelSection).getByText("修改后需要重启 Codex 才会生效"),
+      within(activeSection).getByRole("button", { name: /获取模型/ }),
     ).toBeInTheDocument();
-    expect(within(modelSection).getByText("272K")).toBeInTheDocument();
-    expect(within(modelSection).getByText("none")).toBeInTheDocument();
-    expect(within(modelSection).getByText("low → xhigh")).toBeInTheDocument();
-    expect(within(modelSection).getByText("全部默认")).toBeInTheDocument();
+    expect(
+      within(activeSection).getByRole("button", { name: "编辑" }),
+    ).toBeInTheDocument();
+    const modelSelect = within(activeSection).getByRole("combobox", {
+      name: "模型",
+    });
+    expect(modelSelect).toHaveTextContent("gpt-5.4");
+    expect(modelSelect).toHaveTextContent("272K");
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("修改后需要重启 Codex 才会生效"),
+    ).not.toBeInTheDocument();
 
     expect(screen.getByText("其他线路")).toBeInTheDocument();
     const officialSection = screen.getByRole("region", {
@@ -193,25 +202,89 @@ describe("CodexDualWorkbench", () => {
     ).toBeInTheDocument();
   });
 
-  it("expands a model row, edits display name & context window, and saves via update_provider", async () => {
+  it("switches the active model directly from the right-hand 模型 selector and reorders modelCatalog", async () => {
+    const user = userEvent.setup();
+    const jimuWithTwoModels = makeJimuProvider();
+    jimuWithTwoModels.settingsConfig.modelCatalog = {
+      models: [
+        {
+          model: "gpt-5.4",
+          displayName: "gpt-5.4",
+          contextWindow: 272000,
+          reasoningLevels: ["none", "low", "medium", "high", "xhigh"],
+        },
+        {
+          model: "gpt-5.3-codex",
+          displayName: "gpt-5.3-codex",
+          contextWindow: 200000,
+          reasoningLevels: ["low", "medium", "high"],
+        },
+      ],
+    };
+
+    renderWorkbench({
+      "jimu-api": jimuWithTwoModels,
+      [CODEX_OFFICIAL_PROVIDER_ID]: makeOfficialProvider(),
+    });
+
+    const activeSection = screen.getByRole("region", { name: "当前线路" });
+    await within(activeSection).findByText("已配置 2 个");
+
+    await user.click(
+      within(activeSection).getByRole("combobox", { name: "模型" }),
+    );
+    await user.click(
+      await screen.findByRole("option", { name: /gpt-5\.3-codex/ }),
+    );
+
+    await waitFor(() => expect(updatedPayloads).toHaveLength(1));
+    expect(updatedPayloads[0].app).toBe("codex");
+    expect(updatedPayloads[0].provider.settingsConfig.config).toContain(
+      'model = "gpt-5.3-codex"',
+    );
+    expect(updatedPayloads[0].provider.settingsConfig.config).toContain(
+      'wire_api = "responses"',
+    );
+    const savedModels = (
+      updatedPayloads[0].provider.settingsConfig.modelCatalog as {
+        models: Array<{ model: string }>;
+      }
+    ).models;
+    expect(savedModels.map((item) => item.model)).toEqual([
+      "gpt-5.3-codex",
+      "gpt-5.4",
+    ]);
+  });
+
+  it("opens 模型列表 dialog via 编辑, expands a model row, edits display name & context window, and saves via update_provider", async () => {
     const user = userEvent.setup();
     renderWorkbench();
 
-    const modelSection = screen.getByRole("region", { name: "模型列表" });
-    await user.click(
-      within(modelSection).getByRole("button", { name: "展开编辑" }),
-    );
+    const activeSection = screen.getByRole("region", { name: "当前线路" });
+    await within(activeSection).findByText("arlenops@outlook.com");
+    await user.click(within(activeSection).getByRole("button", { name: "编辑" }));
 
-    const displayNameInput =
-      within(modelSection).getByLabelText("菜单显示名");
-    const contextInput = within(modelSection).getByLabelText("上下文窗口");
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("模型列表")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("修改后需要重启 Codex 才会生效"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("272K")).toBeInTheDocument();
+    expect(within(dialog).getByText("none")).toBeInTheDocument();
+    expect(within(dialog).getByText("low → xhigh")).toBeInTheDocument();
+    expect(within(dialog).getByText("全部默认")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "展开编辑" }));
+
+    const displayNameInput = within(dialog).getByLabelText("菜单显示名");
+    const contextInput = within(dialog).getByLabelText("上下文窗口");
 
     await user.clear(displayNameInput);
     await user.type(displayNameInput, "GPT-5.4 Pro");
     await user.clear(contextInput);
     await user.type(contextInput, "512000");
 
-    const saveButtons = within(modelSection).getAllByRole("button", {
+    const saveButtons = within(dialog).getAllByRole("button", {
       name: "保存修改",
     });
     expect(saveButtons).toHaveLength(2);
@@ -233,29 +306,33 @@ describe("CodexDualWorkbench", () => {
     });
   });
 
-  it("supports adding a draft row, discarding blank draft without saving, and immediately persisting deletion of a saved row", async () => {
+  it("supports adding a draft row, discarding blank draft without saving, and immediately persisting deletion of a saved row inside 模型列表 dialog", async () => {
     const user = userEvent.setup();
     renderWorkbench();
 
-    const modelSection = screen.getByRole("region", { name: "模型列表" });
+    const activeSection = screen.getByRole("region", { name: "当前线路" });
+    await within(activeSection).findByText("arlenops@outlook.com");
+    await user.click(within(activeSection).getByRole("button", { name: "编辑" }));
+
+    const dialog = await screen.findByRole("dialog");
     await user.click(
-      within(modelSection).getByRole("button", { name: /手动添加/ }),
+      within(dialog).getByRole("button", { name: /手动添加/ }),
     );
 
-    expect(within(modelSection).getByText("待保存")).toBeInTheDocument();
-    const deleteButtons = within(modelSection).getAllByRole("button", {
+    expect(within(dialog).getByText("待保存")).toBeInTheDocument();
+    const deleteButtons = within(dialog).getAllByRole("button", {
       name: "删除模型",
     });
     expect(deleteButtons).toHaveLength(2);
 
     // 删除新建空白草稿：不写库
     await user.click(deleteButtons[1]);
-    expect(within(modelSection).queryByText("待保存")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("待保存")).not.toBeInTheDocument();
     expect(updatedPayloads).toHaveLength(0);
 
     // 删除已保存的模型行：立即持久化并移除 modelCatalog
     await user.click(
-      within(modelSection).getByRole("button", { name: "删除模型" }),
+      within(dialog).getByRole("button", { name: "删除模型" }),
     );
 
     await waitFor(() => expect(updatedPayloads).toHaveLength(1));
