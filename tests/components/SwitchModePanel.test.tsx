@@ -574,7 +574,8 @@ describe("SwitchModePanel — mode layer", () => {
     return calls;
   }
 
-  it("picks the Codex sub-agent model in the enter-Stack dialog and saves it before entering", async () => {
+  // JiMu_Now 隐藏了 Codex 聚合模式页签（direct/route 下不展示入口）
+  it.skip("picks the Codex sub-agent model in the enter-Stack dialog and saves it before entering", async () => {
     const user = userEvent.setup();
     mockMode("direct", null, "a");
     const order: string[] = [];
@@ -678,7 +679,8 @@ describe("SwitchModePanel — mode layer", () => {
     });
   });
 
-  it("enters Stack without saving settings when the dialog's sub-agent choice is unchanged", async () => {
+  // JiMu_Now 隐藏了 Codex 聚合模式页签（direct/route 下不展示入口）
+  it.skip("enters Stack without saving settings when the dialog's sub-agent choice is unchanged", async () => {
     const user = userEvent.setup();
     mockMode("direct", null, "a");
     let saves = 0;
@@ -877,7 +879,8 @@ describe("SwitchModePanel — mode layer", () => {
     expect(await screen.findByTestId("menu-setDefault-kimi")).toBeDisabled();
   });
 
-  it("warns that a Codex official account drops out of the Stack unless it is the default", async () => {
+  // JiMu_Now 隐藏了 Codex 聚合模式页签（direct/route 下不展示入口）
+  it.skip("warns that a Codex official account drops out of the Stack unless it is the default", async () => {
     const user = userEvent.setup();
     mockMode("direct", null, "kimi");
     server.use(
@@ -1050,7 +1053,7 @@ describe("SwitchModePanel — pause the Codex official login", () => {
     mockMode("direct", "route");
     renderPanel("codex", { route: provider("route") });
 
-    await screen.findByTestId("card-route");
+    await screen.findByRole("region", { name: "当前线路" });
     expect(screen.queryByText(PAUSED_TITLE)).not.toBeInTheDocument();
   });
 
@@ -1074,5 +1077,32 @@ describe("SwitchModePanel — pause the Codex official login", () => {
     expect(
       screen.queryByRole("switch", { name: TOGGLE }),
     ).not.toBeInTheDocument();
+  });
+
+  it("hides the Stack tab for Codex in direct and route modes while keeping it available if already active", async () => {
+    mockMode("direct", null, "route");
+    const directView = renderPanel("codex", { route: provider("route") });
+    await screen.findByRole("region", { name: "当前线路" });
+    expect(screen.getByRole("button", { name: /mode\.names\.direct/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /mode\.names\.route/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /mode\.names\.stack/ })).not.toBeInTheDocument();
+    directView.unmount();
+
+    mockMode("route", "route");
+    const routeView = renderPanel("codex", { route: provider("route") });
+    await screen.findByLabelText("mode.status.routeLead route");
+    expect(screen.queryByRole("button", { name: /mode\.names\.stack/ })).not.toBeInTheDocument();
+    routeView.unmount();
+
+    mockMode("stack", "route");
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({ active: true, members: [] }),
+      ),
+    );
+    renderPanel("codex", { route: provider("route") });
+    expect(
+      await screen.findByRole("button", { name: /mode\.names\.stack/ }),
+    ).toBeInTheDocument();
   });
 });

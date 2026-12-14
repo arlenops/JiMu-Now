@@ -13,6 +13,12 @@ import { cn } from "@/lib/utils";
 
 const MODE_ICON = { direct: Plug, route: Route, stack: Layers } as const;
 
+const MODE_VIEW_HINT: Record<AppMode, string> = {
+  direct: "直接使用单个供应商的密钥",
+  route: "按规则把请求分发到不同供应商",
+  stack: "多个供应商合并为一个入口",
+};
+
 /** 模式色用于页头状态、tab、侧栏标签、当前卡片和激活条的 CTA。 */
 export const MODE_TONE: Record<
   AppMode,
@@ -137,6 +143,9 @@ export function ModeTabs({
           </span>
         ))}
       </HelpTip>
+      <span className="hidden text-[13px] text-fg-3 sm:inline">
+        {MODE_VIEW_HINT[view]}
+      </span>
 
       <div className="flex-1" />
       {searchSlotRef && (

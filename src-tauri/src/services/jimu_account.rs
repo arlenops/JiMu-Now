@@ -1026,11 +1026,23 @@ pub(crate) fn build_jimu_codex_provider(
         })
         .unwrap_or((None, None));
 
+    let existing_catalog_first_model = existing
+        .and_then(|p| p.settings_config.get("modelCatalog"))
+        .and_then(|cat| cat.get("models"))
+        .and_then(Value::as_array)
+        .and_then(|models| models.first())
+        .and_then(|row| row.get("model"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
     let model = model_override
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or(existing_model)
+        .or(existing_catalog_first_model)
         .unwrap_or_else(|| DEFAULT_CODEX_MODEL.to_string());
     let effort = existing_effort.unwrap_or_else(|| DEFAULT_CODEX_REASONING_EFFORT.to_string());
 
@@ -1052,12 +1064,21 @@ pub(crate) fn build_jimu_codex_provider(
          requires_openai_auth = true"
     );
 
-    let settings_config = json!({
-        "auth": {
+    let mut settings_map = serde_json::Map::new();
+    settings_map.insert(
+        "auth".to_string(),
+        json!({
             "OPENAI_API_KEY": api_key.trim()
-        },
-        "config": config_toml
-    });
+        }),
+    );
+    settings_map.insert("config".to_string(), Value::String(config_toml));
+    if let Some(catalog) = existing
+        .and_then(|p| p.settings_config.get("modelCatalog"))
+        .filter(|v| !v.is_null())
+    {
+        settings_map.insert("modelCatalog".to_string(), catalog.clone());
+    }
+    let settings_config = Value::Object(settings_map);
 
     let mut provider = Provider::with_id(
         provider_id.to_string(),
@@ -1231,6 +1252,65 @@ mod tests {
             .and_then(Value::as_str)
             .unwrap()
             .contains("gpt-5.4-codex"));
+        assert!(crate::services::provider::validate_jimu_codex_provider(&updated).is_ok());
+    }
+
+    #[test]
+    fn jimu_build_codex_provider_preserves_model_catalog() {
+        let mut provider = build_jimu_codex_provider(
+            JIMU_PROVIDER_ID,
+            "sk-jimu-initial-secret",
+            "Initial Key",
+            None,
+            None,
+        )
+        .unwrap();
+
+        let catalog = json!({
+            "models": [
+                {
+                    "model": "gpt-6-astra",
+                    "displayName": "GPT-6 Astra",
+                    "contextWindow": 272000,
+                    "reasoningLevels": ["low", "medium", "high", "xhigh", "max"]
+                },
+                {
+                    "model": "gpt-5.4",
+                    "displayName": "gpt-5.4",
+                    "fast": true
+                }
+            ],
+            "autoReviewModel": "gpt-5.4"
+        });
+        provider.settings_config["modelCatalog"] = catalog.clone();
+
+        // 若旧 config 缺少 model 字段，也应优先从 modelCatalog 第一行提取默认模型
+        provider.settings_config["config"] = Value::String(
+            "model_provider = \"custom\"\n\
+             [model_providers.custom]\n\
+             name = \"JiMu-API\"\n\
+             base_url = \"https://api.jimu88.com/v1\"\n\
+             wire_api = \"responses\"\n\
+             requires_openai_auth = true"
+                .to_string(),
+        );
+
+        let updated = build_jimu_codex_provider(
+            JIMU_PROVIDER_ID,
+            "sk-jimu-rotated-secret",
+            "Rotated Key",
+            None,
+            Some(&provider),
+        )
+        .unwrap();
+
+        assert_eq!(updated.settings_config.get("modelCatalog"), Some(&catalog));
+        assert!(updated
+            .settings_config
+            .get("config")
+            .and_then(Value::as_str)
+            .unwrap()
+            .contains("gpt-6-astra"));
         assert!(crate::services::provider::validate_jimu_codex_provider(&updated).is_ok());
     }
 

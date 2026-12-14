@@ -1,23 +1,20 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  Check,
+  ArrowLeftRight,
+  CheckCircle2,
   Eye,
   EyeOff,
   KeyRound,
   Loader2,
-  LogOut,
   Pencil,
   Plus,
-  RefreshCw,
   Terminal,
-  UserCheck,
-  Wallet,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
-import { cn } from "@/lib/utils";
 import type { Provider } from "@/types";
 import type { AppMode } from "@/types/proxy";
+import type { UsageRangeSelection } from "@/types/usage";
 import {
   jimuAccountApi,
   providersApi,
@@ -26,6 +23,9 @@ import {
   type JimuApiKeySummary,
   type JimuGroup,
 } from "@/lib/api";
+import { useUsageSummary } from "@/lib/query/usage";
+import { useMoneyFormat } from "@/hooks/useMoneyFormat";
+import { parseFiniteNumber } from "@/components/usage/format";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
 import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
@@ -42,13 +42,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useCodexOauth } from "@/components/providers/forms/hooks/useCodexOauth";
-import {
-  ProviderList,
-  type SwitchModeProps,
-} from "@/components/providers/ProviderList";
+import type { SwitchModeProps } from "@/components/providers/ProviderList";
+import { CodexInlineModelList } from "@/components/providers/CodexInlineModelList";
 
 const JIMU_SITE_URL = "https://api.jimu88.com";
 const OPENAI_OFFICIAL_URL = "https://chatgpt.com/codex";
+const TODAY_USAGE_RANGE: UsageRangeSelection = { preset: "today" };
 
 function isJimuEndpoint(url?: string): boolean {
   if (!url) return false;
@@ -90,111 +89,12 @@ function pickInitialKeyId(
   return keys[0].id;
 }
 
-interface WorkbenchCardFrameProps {
-  icon: string;
-  title: string;
-  subtitle: string;
-  badgeText?: string;
-  isActive: boolean;
-  onOpenWebsite: () => void;
-  onEdit?: () => void;
-  onOpenTerminal?: () => void;
-  children: ReactNode;
-  footer: ReactNode;
-}
-
-function WorkbenchCardFrame({
-  icon,
-  title,
-  subtitle,
-  badgeText,
-  isActive,
-  onOpenWebsite,
-  onEdit,
-  onOpenTerminal,
-  children,
-  footer,
-}: WorkbenchCardFrameProps) {
-  return (
-    <section
-      className={cn(
-        "flex flex-col justify-between rounded-panel border p-5 transition-[border-color,box-shadow,background-color] duration-150",
-        isActive
-          ? "border-direct-border bg-direct-soft shadow-v7-sm"
-          : "border-border bg-surface hover:border-border-strong",
-      )}
-    >
-      <div>
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <ProviderIconBox
-              icon={icon}
-              name={title}
-              className="bg-transparent text-fg-1"
-              fallbackClassName="bg-transparent text-fg-2"
-            />
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h3 className="m-0 truncate text-strong text-fg-1">{title}</h3>
-                {badgeText && (
-                  <span className="inline-flex items-center rounded bg-subtle px-1.5 py-0.5 text-caption font-medium text-fg-2">
-                    {badgeText}
-                  </span>
-                )}
-                {isActive && (
-                  <span className="inline-flex items-center gap-1 rounded bg-direct-solid/15 px-1.5 py-0.5 text-caption font-medium text-direct-text">
-                    <span className="h-1.5 w-1.5 rounded-full bg-direct-solid" />
-                    使用中
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={onOpenWebsite}
-                className="mt-0.5 block max-w-full truncate text-left text-caption text-fg-2 decoration-border-strong underline-offset-[3px] hover:underline"
-                title={subtitle}
-              >
-                {subtitle}
-              </button>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            {isActive && onOpenTerminal && (
-              <HoverTip content="打开终端启动 Codex">
-                <Button
-                  type="button"
-                  variant="quiet"
-                  size="icon-compact"
-                  onClick={onOpenTerminal}
-                  aria-label="打开终端"
-                >
-                  <Terminal className="h-4 w-4" />
-                </Button>
-              </HoverTip>
-            )}
-            {onEdit && (
-              <HoverTip content="编辑配置">
-                <Button
-                  type="button"
-                  variant="quiet"
-                  size="icon-compact"
-                  onClick={onEdit}
-                  aria-label="编辑配置"
-                >
-                  <Pencil className="h-4 w-4" />
-                </Button>
-              </HoverTip>
-            )}
-          </div>
-        </div>
-
-        <div className="mt-4 space-y-3">{children}</div>
-      </div>
-
-      <div className="mt-5 border-t border-border/60 pt-4">{footer}</div>
-    </section>
-  );
+function formatUsdBalance(balance?: number): string {
+  const val = Number.isFinite(balance) ? Number(balance) : 0;
+  return `$${new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(val)}`;
 }
 
 export interface CodexDualWorkbenchProps {
@@ -210,7 +110,7 @@ export interface CodexDualWorkbenchProps {
   ) => unknown;
   onEdit: (provider: Provider) => void;
   onDelete: (provider: Provider) => void;
-  onDuplicate: (provider: Provider) => void;
+  onDuplicate?: (provider: Provider) => void;
   onConfigureUsage?: (provider: Provider) => void;
   onOpenWebsite: (url: string) => void;
   onOpenTerminal?: (provider: Provider) => void;
@@ -227,23 +127,22 @@ export function CodexDualWorkbench({
   directId,
   activeMode,
   appId,
-  isLoading = false,
   onSwitch,
   onEdit,
-  onDelete,
-  onDuplicate,
-  onConfigureUsage,
   onOpenWebsite,
   onOpenTerminal,
-  onCreate,
-  searchOpen,
-  onSearchOpenChange,
-  searchSlot,
-  switchMode,
 }: CodexDualWorkbenchProps) {
   const queryClient = useQueryClient();
+  const { moneyShort } = useMoneyFormat();
+  const { data: todaySummary } = useUsageSummary(
+    TODAY_USAGE_RANGE,
+    undefined,
+    { refetchInterval: 60_000 },
+  );
+  const todayCost = parseFiniteNumber(todaySummary?.totalCost) ?? 0;
+  const todayCostDisplay = moneyShort(todayCost);
 
-  const { officialProvider, jimuProvider, extraProviders } = useMemo(() => {
+  const { officialProvider, jimuProvider } = useMemo(() => {
     const entries = Object.values(providers);
     const official =
       providers[CODEX_OFFICIAL_PROVIDER_ID] ??
@@ -256,16 +155,9 @@ export function CodexDualWorkbench({
           p.category !== "official" &&
           isJimuEndpoint(extractProviderBaseUrl(p.settingsConfig)),
       );
-    const extras: Record<string, Provider> = {};
-    for (const p of entries) {
-      if (p.id !== official?.id && p.id !== jimu?.id) {
-        extras[p.id] = p;
-      }
-    }
     return {
       officialProvider: official,
       jimuProvider: jimu,
-      extraProviders: extras,
     };
   }, [providers]);
 
@@ -276,7 +168,7 @@ export function CodexDualWorkbench({
     officialProvider && activeDirectId === officialProvider.id,
   );
 
-  // ── 左侧：JiMu-API 账号会话与密钥 ──
+  // ── JiMu-API 账号会话与密钥 ──
   const {
     data: jimuStatus,
     isLoading: isJimuLoading,
@@ -342,6 +234,14 @@ export function CodexDualWorkbench({
   }, [preferredGroups]);
 
   const effectiveKeyId = selectedKeyId ?? usableKeys[0]?.id ?? null;
+  const selectedKey = useMemo(
+    () => usableKeys.find((k) => k.id === effectiveKeyId) ?? usableKeys[0],
+    [effectiveKeyId, usableKeys],
+  );
+  const selectedRateLabel =
+    selectedKey?.rateMultiplier != null
+      ? `${selectedKey.rateMultiplier}×`
+      : "—";
 
   const invalidateJimuAndProviders = async () => {
     await Promise.all([
@@ -404,7 +304,9 @@ export function CodexDualWorkbench({
       setRequires2fa(false);
       setTotpCode("");
       setAuthError(null);
-      await queryClient.invalidateQueries({ queryKey: ["jimu-account-status"] });
+      await queryClient.invalidateQueries({
+        queryKey: ["jimu-account-status"],
+      });
       toast.success("已退出 JiMu 账号", { closeButton: true });
     } catch (err) {
       toast.error(extractErrorMessage(err) || "退出登录失败");
@@ -448,7 +350,7 @@ export function CodexDualWorkbench({
     }
   };
 
-  // ── 右侧：OpenAI 官方账号与一键切换 ──
+  // ── OpenAI 官方账号与一键切换 ──
   const {
     accounts: oauthAccounts,
     defaultAccountId,
@@ -471,553 +373,693 @@ export function CodexDualWorkbench({
     effectiveKeyId != null &&
     jimuStatus?.appliedKeyId === effectiveKeyId;
 
-  const jimuBody = jimuStatus?.loggedIn && jimuStatus.user ? (
-    <>
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border bg-subtle/60 px-3 py-2.5">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-body font-medium text-fg-1">
-            <UserCheck className="h-3.5 w-3.5 shrink-0 text-direct-text" />
-            <span className="truncate">
-              {jimuStatus.user.username || jimuStatus.user.email}
-            </span>
-          </div>
-          {jimuStatus.user.username && (
-            <div className="mt-0.5 truncate text-caption text-fg-2">
-              {jimuStatus.user.email}
+  const isLoggedIn = Boolean(jimuStatus?.loggedIn && jimuStatus.user);
+
+  return (
+    <div className="mx-auto flex w-full max-w-[980px] flex-col gap-6 pb-4">
+      {/* 主卡片：JiMu-API 中转站 */}
+      <section
+        aria-label="当前线路"
+        className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[0_1px_2px_rgba(24,24,27,0.04),0_12px_32px_-16px_rgba(24,24,27,0.12)]"
+      >
+        <div className="flex flex-wrap items-center gap-3.5 px-6 py-5">
+          <ProviderIconBox
+            icon="jimu"
+            name="JiMu-API 中转站"
+            className="h-11 w-11 rounded-[12px] bg-subtle text-fg-1"
+            iconClassName="!h-11 !w-11"
+            fallbackClassName="bg-subtle text-fg-1"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em] text-fg-1">
+                JiMu-API 中转站
+              </h2>
+              <span className="rounded-[6px] bg-subtle px-[7px] py-[2px] text-[11px] font-medium text-fg-2">
+                中转
+              </span>
+              {isJimuActive && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-success-soft px-[9px] py-[2px] text-[12px] font-semibold text-success-text">
+                  <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                  使用中
+                </span>
+              )}
             </div>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-caption font-medium text-fg-1 ring-1 ring-border">
-            <Wallet className="h-3 w-3 text-fg-2" />$
-            {Number(jimuStatus.user.balance ?? 0).toFixed(2)}
-          </span>
-          <HoverTip content="刷新账户与密钥">
-            <Button
-              type="button"
-              variant="quiet"
-              size="icon-compact"
-              disabled={isJimuFetching}
-              onClick={() => void refetchJimuStatus()}
-              aria-label="刷新账户与密钥"
-            >
-              <RefreshCw
-                className={cn("h-3.5 w-3.5", isJimuFetching && "animate-spin")}
-              />
-            </Button>
-          </HoverTip>
-          <HoverTip content="退出 JiMu 账号">
-            <Button
-              type="button"
-              variant="quiet"
-              size="icon-compact"
-              disabled={isLoggingOut}
-              onClick={() => void handleLogout()}
-              aria-label="退出登录"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </Button>
-          </HoverTip>
-        </div>
-      </div>
-
-      {usableKeys.length > 0 ? (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <Label
-              htmlFor="jimu-key-select"
-              className="text-caption font-medium text-fg-2"
-            >
-              自动拉取的可用密钥（{usableKeys.length}）
-            </Label>
             <button
               type="button"
-              disabled={isCreatingKey || isApplying}
-              onClick={() => void handleCreateKey(false)}
-              className="inline-flex items-center gap-1 text-caption font-medium text-action-text hover:underline disabled:opacity-50"
+              onClick={() => onOpenWebsite(JIMU_SITE_URL)}
+              className="mt-0.5 block max-w-full truncate text-left font-mono text-[12.5px] text-fg-3 underline-offset-[3px] hover:text-fg-1 hover:underline"
+              title={JIMU_SITE_URL}
             >
-              {isCreatingKey ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Plus className="h-3 w-3" />
-              )}
-              新建密钥
+              {JIMU_SITE_URL}
             </button>
           </div>
-          <Select
-            value={effectiveKeyId != null ? String(effectiveKeyId) : undefined}
-            onValueChange={(val) => setSelectedKeyId(Number(val))}
-          >
-            <SelectTrigger id="jimu-key-select">
-              <SelectValue placeholder="选择一个 JiMu 密钥" />
-            </SelectTrigger>
-            <SelectContent>
-              {usableKeys.map((item) => (
-                <SelectItem key={item.id} value={String(item.id)}>
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium">{item.name}</span>
-                    <span className="font-mono text-caption text-fg-2">
-                      {item.keyMasked}
-                    </span>
-                    {item.groupName && (
-                      <span className="rounded bg-subtle px-1.5 py-0.5 text-[11px] text-fg-2">
-                        {item.groupName}
-                        {item.rateMultiplier ? ` · ${item.rateMultiplier}x` : ""}
-                      </span>
-                    )}
-                  </div>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {jimuStatus.appliedKeyMasked && (
-            <p className="text-caption text-fg-2">
-              本地已写入密钥：
-              <span className="font-mono text-fg-1">
-                {jimuStatus.appliedKeyMasked}
-              </span>
-            </p>
-          )}
-        </div>
-      ) : (
-        <div className="space-y-2.5 rounded-control border border-dashed border-border-strong bg-subtle/40 p-3">
-          <div className="flex items-center gap-2 text-body font-medium text-fg-1">
-            <KeyRound className="h-4 w-4 text-fg-2" />
-            当前账号下暂无可用 API 密钥
+
+          <div className="flex shrink-0 items-center gap-1">
+            {isJimuActive && jimuProvider && onOpenTerminal && (
+              <HoverTip content="在终端中打开 Codex">
+                <button
+                  type="button"
+                  onClick={() => onOpenTerminal(jimuProvider)}
+                  aria-label="在终端中打开"
+                  className="flex h-9 w-9 items-center justify-center rounded-[9px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+                >
+                  <Terminal className="h-[17px] w-[17px]" />
+                </button>
+              </HoverTip>
+            )}
+            {jimuProvider && (
+              <HoverTip content="编辑供应商">
+                <button
+                  type="button"
+                  onClick={() => onEdit(jimuProvider)}
+                  aria-label="编辑供应商"
+                  className="flex h-9 w-9 items-center justify-center rounded-[9px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+                >
+                  <Pencil className="h-4 w-4" />
+                </button>
+              </HoverTip>
+            )}
           </div>
-          <p className="text-caption text-fg-2">
-            点击下方按钮可自动为你创建专属 Codex 密钥并立即应用生效。
-          </p>
-          {preferredGroups.length > 1 && (
-            <div className="space-y-1">
-              <Label
-                htmlFor="jimu-group-select"
-                className="text-caption text-fg-2"
+        </div>
+
+        {isLoggedIn && jimuStatus?.user ? (
+          <>
+            {/* 4 列指标栏 */}
+            <div className="grid grid-cols-2 border-t border-border/70 md:grid-cols-4">
+              <div className="min-w-0 border-b border-r border-border/70 px-6 py-4 md:border-b-0">
+                <div className="text-[12px] text-fg-3">账户</div>
+                <div
+                  className="mt-1.5 truncate text-[14px] font-medium text-fg-1"
+                  title={
+                    jimuStatus.user.email || jimuStatus.user.username || ""
+                  }
+                >
+                  {jimuStatus.user.email || jimuStatus.user.username}
+                </div>
+                <div className="mt-1.5 flex items-center gap-3 text-[12px]">
+                  <button
+                    type="button"
+                    disabled={isJimuFetching}
+                    onClick={() => void refetchJimuStatus()}
+                    className="inline-flex items-center gap-1 text-fg-2 transition-colors hover:text-fg-1 disabled:opacity-50"
+                  >
+                    {isJimuFetching && (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    )}
+                    刷新
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isLoggingOut}
+                    onClick={() => void handleLogout()}
+                    className="text-fg-2 transition-colors hover:text-danger-text disabled:opacity-50"
+                  >
+                    {isLoggingOut ? "退出中..." : "退出登录"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="min-w-0 border-b border-border/70 px-6 py-4 md:border-b-0 md:border-r">
+                <div className="text-[12px] text-fg-3">账户余额</div>
+                <div className="mt-1 text-[26px] font-semibold leading-tight tracking-[-0.02em] tabular-nums text-fg-1">
+                  {formatUsdBalance(jimuStatus.user.balance)}
+                </div>
+              </div>
+
+              <div className="min-w-0 border-r border-border/70 px-6 py-4">
+                <div className="text-[12px] text-fg-3">今日消耗</div>
+                <div className="mt-1 text-[26px] font-semibold leading-tight tracking-[-0.02em] tabular-nums text-fg-1">
+                  {todayCostDisplay}
+                </div>
+              </div>
+
+              <div className="min-w-0 px-6 py-4">
+                <div className="text-[12px] text-fg-3">计费倍率</div>
+                <div className="mt-1 text-[26px] font-semibold leading-tight tracking-[-0.02em] tabular-nums text-fg-1">
+                  {selectedRateLabel}
+                </div>
+              </div>
+            </div>
+
+            {/* API 密钥选择区 */}
+            <div className="border-t border-border/70 px-6 py-5">
+              {usableKeys.length > 0 ? (
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <Label
+                      htmlFor="jimu-key-select"
+                      className="text-[13px] font-semibold text-fg-1"
+                    >
+                      API 密钥
+                    </Label>
+                    <span className="text-[12px] text-fg-3">
+                      自动拉取 · {usableKeys.length} 个可用
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isCreatingKey || isApplying}
+                      onClick={() => void handleCreateKey(false)}
+                      className="ms-auto inline-flex items-center gap-1 text-[13px] font-medium text-fg-2 transition-colors hover:text-fg-1 disabled:opacity-50"
+                    >
+                      {isCreatingKey ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5" />
+                      )}
+                      新建密钥
+                    </button>
+                  </div>
+
+                  <Select
+                    value={
+                      effectiveKeyId != null ? String(effectiveKeyId) : undefined
+                    }
+                    onValueChange={(val) => setSelectedKeyId(Number(val))}
+                  >
+                    <SelectTrigger
+                      id="jimu-key-select"
+                      className="h-12 w-full rounded-[12px] border-border bg-surface px-3.5 text-fg-1 hover:bg-subtle"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <KeyRound className="h-4 w-4 shrink-0 text-fg-3" />
+                        <SelectValue placeholder="选择一个 JiMu 密钥">
+                          {selectedKey && (
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <span className="truncate font-semibold text-fg-1">
+                                {selectedKey.name}
+                              </span>
+                              <span className="shrink-0 font-mono text-[13px] text-fg-2">
+                                {selectedKey.keyMasked}
+                              </span>
+                              {selectedKey.rateMultiplier != null && (
+                                <span className="shrink-0 rounded-[6px] bg-subtle px-2 py-[1px] text-[12px] text-fg-2">
+                                  {selectedKey.rateMultiplier}×
+                                </span>
+                              )}
+                              {selectedKey.groupName && (
+                                <span className="hidden shrink-0 rounded-[6px] bg-subtle px-2 py-[1px] text-[11px] text-fg-3 sm:inline">
+                                  {selectedKey.groupName}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </SelectValue>
+                      </div>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {usableKeys.map((item) => (
+                        <SelectItem key={item.id} value={String(item.id)}>
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <span className="font-semibold text-fg-1">
+                              {item.name}
+                            </span>
+                            <span className="font-mono text-[13px] text-fg-2">
+                              {item.keyMasked}
+                            </span>
+                            {item.rateMultiplier != null && (
+                              <span className="rounded-[6px] bg-subtle px-2 py-[1px] text-[12px] text-fg-2">
+                                {item.rateMultiplier}×
+                              </span>
+                            )}
+                            {item.groupName && (
+                              <span className="rounded-[6px] bg-subtle px-2 py-[1px] text-[11px] text-fg-3">
+                                {item.groupName}
+                              </span>
+                            )}
+                          </div>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : (
+                <div className="space-y-3 rounded-[12px] border border-dashed border-border-strong bg-muted/35 p-4">
+                  <div className="flex items-center gap-2 text-[14px] font-medium text-fg-1">
+                    <KeyRound className="h-4 w-4 text-fg-2" />
+                    当前账号下暂无可用 API 密钥
+                  </div>
+                  <p className="m-0 text-[13px] text-fg-3">
+                    点击下方按钮可自动为你创建专属 Codex 密钥并立即应用生效。
+                  </p>
+                  {preferredGroups.length > 1 && (
+                    <div className="space-y-1.5">
+                      <Label
+                        htmlFor="jimu-group-select"
+                        className="text-[12px] text-fg-2"
+                      >
+                        选择分组
+                      </Label>
+                      <Select
+                        value={
+                          selectedGroupId != null
+                            ? String(selectedGroupId)
+                            : undefined
+                        }
+                        onValueChange={(val) => setSelectedGroupId(Number(val))}
+                      >
+                        <SelectTrigger
+                          id="jimu-group-select"
+                          className="h-10 rounded-[10px] border-border bg-surface"
+                        >
+                          <SelectValue placeholder="选择可用分组" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {preferredGroups.map((g) => (
+                            <SelectItem key={g.id} value={String(g.id)}>
+                              {g.name}
+                              {g.rateMultiplier
+                                ? ` (${g.rateMultiplier}×)`
+                                : ""}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* 底部状态与一键应用条 */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 bg-muted/45 px-6 py-3">
+              {isSelectedKeyCurrentlyApplied ? (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-success-text" />
+                  <span className="text-[13px] font-medium text-success-text">
+                    已写入本地并生效
+                  </span>
+                  {jimuStatus.appliedKeyMasked && (
+                    <span className="font-mono text-[12.5px] text-fg-2">
+                      {jimuStatus.appliedKeyMasked}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <span className="text-[13px] text-fg-2">
+                    {usableKeys.length === 0
+                      ? "暂无可用密钥，可直接一键生成专属 Codex 密钥。"
+                      : isJimuActive
+                        ? "已选其他密钥，点击右侧按钮切换并写入本地配置。"
+                        : jimuStatus.appliedKeyMasked
+                          ? `当前使用其他线路 · 本地已存密钥 ${jimuStatus.appliedKeyMasked}`
+                          : "点击右侧按钮将此密钥一键写入 Codex 并启用。"}
+                  </span>
+                  {usableKeys.length > 0 ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isApplying || effectiveKeyId == null}
+                      onClick={() => void handleOneClickApply()}
+                      className="h-9 gap-1.5 rounded-[10px] bg-inverse px-4 text-[13px] font-semibold text-inverse-fg hover:bg-inverse-hover"
+                    >
+                      {isApplying && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      )}
+                      {isJimuActive ? "切换此密钥并应用" : "一键应用到 Codex"}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isCreatingKey || isApplying}
+                      onClick={() => void handleCreateKey(true)}
+                      className="h-9 gap-1.5 rounded-[10px] bg-inverse px-4 text-[13px] font-semibold text-inverse-fg hover:bg-inverse-hover"
+                    >
+                      {(isCreatingKey || isApplying) && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      )}
+                      一键创建 JiMu 密钥并应用
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+          </>
+        ) : (
+          <form onSubmit={(e) => void handleLoginSubmit(e)}>
+            <div className="space-y-4 border-t border-border/70 px-6 py-5">
+              {!requires2fa ? (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="jimu-login-email" className="text-[12px]">
+                      JiMu 账号邮箱
+                    </Label>
+                    <Input
+                      id="jimu-login-email"
+                      type="email"
+                      placeholder="例如 name@qq.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      disabled={isLoggingIn}
+                      className="h-10 rounded-[10px]"
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label
+                      htmlFor="jimu-login-password"
+                      className="text-[12px]"
+                    >
+                      登录密码
+                    </Label>
+                    <div className="relative">
+                      <Input
+                        id="jimu-login-password"
+                        type={showPassword ? "text" : "password"}
+                        placeholder="输入 JiMu-API 账号密码"
+                        className="h-10 rounded-[10px] pe-9"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        disabled={isLoggingIn}
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-fg-3 hover:text-fg-1"
+                        aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <p className="m-0 text-[13px] text-fg-2">
+                    账号{" "}
+                    <span className="font-medium text-fg-1">
+                      {userEmailMasked}
+                    </span>{" "}
+                    开启了两步验证，请输入动态验证码：
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="6 位两步验证码"
+                      value={totpCode}
+                      onChange={(e) => setTotpCode(e.target.value)}
+                      disabled={isLoggingIn}
+                      className="h-10 max-w-xs rounded-[10px] font-mono"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRequires2fa(false);
+                        setTotpCode("");
+                        setAuthError(null);
+                      }}
+                      className="text-[13px] text-fg-2 underline-offset-2 hover:text-fg-1 hover:underline"
+                    >
+                      返回重新输入账号密码
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(authError || jimuStatusError) && (
+                <p className="m-0 rounded-[10px] bg-danger-soft px-3 py-2 text-[13px] text-danger-text">
+                  {authError ||
+                    extractErrorMessage(jimuStatusError) ||
+                    "读取登录状态失败"}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 bg-muted/45 px-6 py-3.5">
+              <div className="flex flex-wrap items-center gap-4 text-[13px] text-fg-2">
+                <button
+                  type="button"
+                  onClick={() => onOpenWebsite(JIMU_SITE_URL)}
+                  className="hover:text-fg-1 hover:underline"
+                >
+                  注册 / 充值
+                </button>
+                {jimuProvider && !isJimuActive && (
+                  <button
+                    type="button"
+                    onClick={() => void onSwitch(jimuProvider)}
+                    className="font-medium text-fg-1 underline-offset-2 hover:underline"
+                  >
+                    使用本地已有配置
+                  </button>
+                )}
+              </div>
+
+              <Button
+                type="submit"
+                size="sm"
+                disabled={isLoggingIn || isJimuLoading}
+                className="h-9 gap-1.5 rounded-[10px] bg-inverse px-4 text-[13px] font-semibold text-inverse-fg hover:bg-inverse-hover"
               >
-                选择分组
+                {isLoggingIn ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    正在登录并拉取密钥...
+                  </>
+                ) : requires2fa ? (
+                  "验证并登录"
+                ) : (
+                  "登录 JiMu 账号并自动拉取密钥"
+                )}
+              </Button>
+            </div>
+          </form>
+        )}
+      </section>
+
+      {/* 拉出的内联模型列表 */}
+      <CodexInlineModelList
+        provider={jimuProvider}
+        appId={appId}
+        providerLabel="JiMu-API"
+      />
+
+      {/* 其他线路分隔线 */}
+      <div className="mt-1 flex items-center gap-2.5">
+        <span className="text-[12px] font-semibold tracking-[0.06em] text-fg-3">
+          其他线路
+        </span>
+        <span className="h-px flex-1 bg-border" />
+      </div>
+
+      {/* OpenAI Official 卡片 */}
+      <section
+        aria-label="OpenAI Official"
+        className="overflow-hidden rounded-[16px] border border-border bg-surface"
+      >
+        <div className="flex flex-wrap items-center gap-3.5 px-6 py-5">
+          <ProviderIconBox
+            icon="openai"
+            name="OpenAI Official"
+            className="h-11 w-11 rounded-[12px] bg-subtle text-fg-1"
+            fallbackClassName="bg-subtle text-fg-1"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em] text-fg-1">
+                OpenAI Official
+              </h2>
+              <span className="rounded-[6px] bg-subtle px-[7px] py-[2px] text-[11px] font-medium text-fg-2">
+                官方
+              </span>
+              {isOfficialActive && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-success-soft px-[9px] py-[2px] text-[12px] font-semibold text-success-text">
+                  <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                  使用中
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenWebsite(
+                  officialProvider?.websiteUrl || OPENAI_OFFICIAL_URL,
+                )
+              }
+              className="mt-0.5 block max-w-full truncate text-left font-mono text-[12.5px] text-fg-3 underline-offset-[3px] hover:text-fg-1 hover:underline"
+              title={OPENAI_OFFICIAL_URL}
+            >
+              {OPENAI_OFFICIAL_URL}
+            </button>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {isOfficialActive && officialProvider && onOpenTerminal && (
+              <HoverTip content="在终端中打开 Codex">
+                <button
+                  type="button"
+                  onClick={() => onOpenTerminal(officialProvider)}
+                  aria-label="在终端中打开"
+                  className="flex h-9 w-9 items-center justify-center rounded-[9px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+                >
+                  <Terminal className="h-[17px] w-[17px]" />
+                </button>
+              </HoverTip>
+            )}
+            {officialProvider && (
+              <HoverTip content="编辑供应商">
+                <button
+                  type="button"
+                  onClick={() => onEdit(officialProvider)}
+                  aria-label="编辑供应商"
+                  className="flex h-9 w-9 items-center justify-center rounded-[9px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+                >
+                  <Pencil className="h-4 w-4" />
+                </button>
+              </HoverTip>
+            )}
+          </div>
+        </div>
+
+        <div className="border-t border-border/70 px-6 py-4">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="min-w-0 flex-1">
+              <div className="text-[14px] font-semibold text-fg-1">
+                {defaultOauthAccount
+                  ? defaultOauthAccount.login
+                  : "本机 ChatGPT / Codex 登录"}
+              </div>
+              <div className="mt-0.5 text-[13px] text-fg-3">
+                {oauthAccounts.length > 0
+                  ? `已接入 ${oauthAccounts.length} 个托管 ChatGPT 账号`
+                  : "复用本地 Codex 官方凭据，或登录新账号"}
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isOauthAdding}
+              onClick={() => addOauthAccount()}
+              className="h-[38px] gap-1.5 rounded-[10px] border-border bg-surface px-3.5 text-[13px] font-medium text-fg-1 hover:bg-subtle"
+            >
+              {isOauthAdding ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Plus className="h-3.5 w-3.5" />
+              )}
+              {oauthAccounts.length > 0 ? "添加账号" : "登录账号"}
+            </Button>
+          </div>
+
+          {oauthAccounts.length > 1 && (
+            <div className="mt-3.5 space-y-1.5">
+              <Label
+                htmlFor="codex-official-account-select"
+                className="text-[12px] text-fg-2"
+              >
+                默认官方账号
               </Label>
               <Select
-                value={
-                  selectedGroupId != null ? String(selectedGroupId) : undefined
-                }
-                onValueChange={(val) => setSelectedGroupId(Number(val))}
+                value={defaultOauthAccount?.id}
+                onValueChange={(val) => setDefaultOauthAccount(val)}
+                disabled={isSettingDefaultAccount}
               >
-                <SelectTrigger id="jimu-group-select">
-                  <SelectValue placeholder="选择可用分组" />
+                <SelectTrigger
+                  id="codex-official-account-select"
+                  className="h-10 rounded-[10px] border-border bg-surface"
+                >
+                  <SelectValue placeholder="选择默认官方账号" />
                 </SelectTrigger>
                 <SelectContent>
-                  {preferredGroups.map((g) => (
-                    <SelectItem key={g.id} value={String(g.id)}>
-                      {g.name}
-                      {g.rateMultiplier ? ` (${g.rateMultiplier}x)` : ""}
+                  {oauthAccounts.map((acc) => (
+                    <SelectItem key={acc.id} value={acc.id}>
+                      {acc.login}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
           )}
-        </div>
-      )}
-    </>
-  ) : (
-    <form onSubmit={(e) => void handleLoginSubmit(e)} className="space-y-3">
-      {!requires2fa ? (
-        <>
-          <div className="space-y-1.5">
-            <Label htmlFor="jimu-login-email" className="text-caption">
-              JiMu 账号邮箱
-            </Label>
-            <Input
-              id="jimu-login-email"
-              type="email"
-              placeholder="例如 name@qq.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              disabled={isLoggingIn}
-              required
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="jimu-login-password" className="text-caption">
-              登录密码
-            </Label>
-            <div className="relative">
-              <Input
-                id="jimu-login-password"
-                type={showPassword ? "text" : "password"}
-                placeholder="输入 JiMu-API 账号密码"
-                className="pr-9"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                disabled={isLoggingIn}
-                required
-              />
+
+          {isOauthPolling && (
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-[10px] border border-border bg-muted/45 px-3 py-2 text-[13px] text-fg-2">
+              <span className="flex items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-1" />
+                正在等待浏览器完成授权
+                {deviceCode?.user_code ? ` (${deviceCode.user_code})` : ""}...
+              </span>
               <button
                 type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-fg-3 hover:text-fg-1"
-                aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                onClick={cancelOauth}
+                className="font-medium text-fg-1 hover:underline"
               >
-                {showPassword ? (
-                  <EyeOff className="h-4 w-4" />
-                ) : (
-                  <Eye className="h-4 w-4" />
-                )}
+                取消
               </button>
             </div>
-          </div>
-        </>
-      ) : (
-        <div className="space-y-2">
-          <p className="text-caption text-fg-2">
-            账号 <span className="font-medium text-fg-1">{userEmailMasked}</span>{" "}
-            开启了两步验证，请输入动态验证码：
-          </p>
-          <Input
-            type="text"
-            inputMode="numeric"
-            placeholder="6 位两步验证码"
-            value={totpCode}
-            onChange={(e) => setTotpCode(e.target.value)}
-            disabled={isLoggingIn}
-            required
-          />
-          <button
-            type="button"
-            onClick={() => {
-              setRequires2fa(false);
-              setTotpCode("");
-              setAuthError(null);
-            }}
-            className="text-caption text-fg-2 underline-offset-2 hover:underline"
-          >
-            返回重新输入账号密码
-          </button>
-        </div>
-      )}
-
-      {(authError || jimuStatusError) && (
-        <p className="rounded-control bg-danger-soft px-2.5 py-1.5 text-caption text-danger-text">
-          {authError ||
-            extractErrorMessage(jimuStatusError) ||
-            "读取登录状态失败"}
-        </p>
-      )}
-
-      <Button
-        type="submit"
-        variant="solid"
-        size="regular"
-        className="w-full"
-        disabled={isLoggingIn || isJimuLoading}
-      >
-        {isLoggingIn ? (
-          <>
-            <Loader2 className="h-4 w-4 animate-spin" />
-            正在登录并拉取密钥...
-          </>
-        ) : requires2fa ? (
-          "验证并登录"
-        ) : (
-          "登录 JiMu 账号并自动拉取密钥"
-        )}
-      </Button>
-    </form>
-  );
-
-  const jimuFooter =
-    jimuStatus?.loggedIn && jimuStatus.user ? (
-      <div className="flex flex-wrap items-center gap-2">
-        {usableKeys.length > 0 ? (
-          isSelectedKeyCurrentlyApplied ? (
-            <Button
-              type="button"
-              variant="neutral"
-              size="regular"
-              className="flex-1"
-              disabled
-            >
-              <Check className="h-4 w-4 text-direct-text" />
-              当前密钥已应用 · 使用中
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              variant="direct"
-              size="regular"
-              className="flex-1"
-              disabled={isApplying || effectiveKeyId == null}
-              onClick={() => void handleOneClickApply()}
-            >
-              {isApplying && <Loader2 className="h-4 w-4 animate-spin" />}
-              {isJimuActive ? "切换此密钥并应用" : "一键应用到 Codex"}
-            </Button>
-          )
-        ) : (
-          <Button
-            type="button"
-            variant="direct"
-            size="regular"
-            className="flex-1"
-            disabled={isCreatingKey || isApplying}
-            onClick={() => void handleCreateKey(true)}
-          >
-            {(isCreatingKey || isApplying) && (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            )}
-            一键创建 JiMu 密钥并应用
-          </Button>
-        )}
-      </div>
-    ) : (
-      <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-fg-2">
-        <div className="flex items-center gap-3">
-          {onCreate && (
-            <button
-              type="button"
-              onClick={onCreate}
-              className="hover:text-fg-1 hover:underline"
-            >
-              手动填写 Key
-            </button>
           )}
-          <button
-            type="button"
-            onClick={() => onOpenWebsite(JIMU_SITE_URL)}
-            className="hover:text-fg-1 hover:underline"
-          >
-            注册 / 充值
-          </button>
+
+          {oauthError && !isOauthPolling && (
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-[10px] bg-danger-soft px-3 py-2 text-[13px] text-danger-text">
+              <span className="truncate">{oauthError}</span>
+              <button
+                type="button"
+                onClick={retryOauth}
+                className="shrink-0 font-medium underline"
+              >
+                重试
+              </button>
+            </div>
+          )}
         </div>
-        {jimuProvider && !isJimuActive && (
-          <Button
-            type="button"
-            variant="neutral"
-            size="compact"
-            onClick={() => void onSwitch(jimuProvider)}
-          >
-            使用本地已有配置
-          </Button>
-        )}
-      </div>
-    );
 
-  const officialBody = (
-    <>
-      <div className="rounded-control border border-border bg-subtle/60 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="text-body font-medium text-fg-1">
-              {defaultOauthAccount
-                ? defaultOauthAccount.login
-                : "本机 ChatGPT / Codex 登录"}
-            </div>
-            <div className="mt-0.5 text-caption text-fg-2">
-              {oauthAccounts.length > 0
-                ? `已接入 ${oauthAccounts.length} 个托管 ChatGPT 账号`
-                : "复用本地 Codex 官方凭据，或下方登录新账号"}
-            </div>
-          </div>
-
-          <Button
-            type="button"
-            variant="neutral"
-            size="compact"
-            disabled={isOauthAdding}
-            onClick={() => addOauthAccount()}
-          >
-            {isOauthAdding ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border/70 bg-muted/45 px-6 py-3.5">
+          {officialProvider ? (
+            isOfficialActive ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-success-text" />
+                  <span className="text-[13px] font-medium text-success-text">
+                    当前已启用 OpenAI 官方通道 · 使用中
+                  </span>
+                </div>
+                {onOpenTerminal && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onOpenTerminal(officialProvider)}
+                    className="h-[38px] gap-1.5 rounded-[10px] border-border bg-surface px-3.5 text-[13px] font-medium text-fg-1 hover:bg-subtle"
+                  >
+                    <Terminal className="h-3.5 w-3.5" />
+                    打开终端
+                  </Button>
+                )}
+              </>
             ) : (
-              <Plus className="h-3.5 w-3.5" />
-            )}
-            {oauthAccounts.length > 0 ? "添加账号" : "登录账号"}
-          </Button>
+              <>
+                <p className="m-0 flex-1 text-[13px] text-fg-2">
+                  使用 ChatGPT Plus / Pro 或 OpenAI 官方通道直连 Codex，可随时与
+                  JiMu-API 一键互切。
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void onSwitch(officialProvider)}
+                  className="h-[38px] gap-2 rounded-[10px] bg-inverse px-4 text-[13px] font-semibold text-inverse-fg hover:bg-inverse-hover"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  切换到 OpenAI 官方
+                </Button>
+              </>
+            )
+          ) : (
+            <p className="m-0 flex-1 text-[13px] text-fg-2">
+              内置 OpenAI 官方配置尚未就绪，请稍候或重启应用。
+            </p>
+          )}
         </div>
-
-        {oauthAccounts.length > 1 && (
-          <div className="mt-3 space-y-1">
-            <Label
-              htmlFor="codex-official-account-select"
-              className="text-caption text-fg-2"
-            >
-              默认官方账号
-            </Label>
-            <Select
-              value={defaultOauthAccount?.id}
-              onValueChange={(val) => setDefaultOauthAccount(val)}
-              disabled={isSettingDefaultAccount}
-            >
-              <SelectTrigger id="codex-official-account-select">
-                <SelectValue placeholder="选择默认官方账号" />
-              </SelectTrigger>
-              <SelectContent>
-                {oauthAccounts.map((acc) => (
-                  <SelectItem key={acc.id} value={acc.id}>
-                    {acc.login}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-
-        {isOauthPolling && (
-          <div className="mt-3 flex items-center justify-between gap-2 rounded-control bg-surface px-2.5 py-2 text-caption text-fg-2 ring-1 ring-border">
-            <span className="flex items-center gap-1.5">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-action-text" />
-              正在等待浏览器完成授权
-              {deviceCode?.user_code ? ` (${deviceCode.user_code})` : ""}...
-            </span>
-            <button
-              type="button"
-              onClick={cancelOauth}
-              className="font-medium text-fg-1 hover:underline"
-            >
-              取消
-            </button>
-          </div>
-        )}
-
-        {oauthError && !isOauthPolling && (
-          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-control bg-danger-soft px-2.5 py-1.5 text-caption text-danger-text">
-            <span className="truncate">{oauthError}</span>
-            <button
-              type="button"
-              onClick={retryOauth}
-              className="shrink-0 font-medium underline"
-            >
-              重试
-            </button>
-          </div>
-        )}
-      </div>
-
-      <p className="text-caption leading-relaxed text-fg-2">
-        使用官方 ChatGPT Plus / Pro 或 OpenAI 官方通道直连 Codex，支持随时与左侧
-        JiMu-API 一键互切。
-      </p>
-    </>
-  );
-
-  const officialFooter = officialProvider ? (
-    isOfficialActive ? (
-      <div className="flex items-center gap-2">
-        <Button
-          type="button"
-          variant="neutral"
-          size="regular"
-          className="flex-1"
-          disabled
-        >
-          <Check className="h-4 w-4 text-direct-text" />
-          当前正使用 OpenAI 官方
-        </Button>
-        {onOpenTerminal && (
-          <Button
-            type="button"
-            variant="quiet"
-            size="regular"
-            onClick={() => onOpenTerminal(officialProvider)}
-          >
-            <Terminal className="h-4 w-4" />
-            终端
-          </Button>
-        )}
-      </div>
-    ) : (
-      <Button
-        type="button"
-        variant="direct"
-        size="regular"
-        className="w-full"
-        onClick={() => void onSwitch(officialProvider)}
-      >
-        一键切换到 OpenAI 官方
-      </Button>
-    )
-  ) : (
-    <Button
-      type="button"
-      variant="neutral"
-      size="regular"
-      className="w-full"
-      onClick={onCreate}
-    >
-      添加 OpenAI 官方预设
-    </Button>
-  );
-
-  const hasExtraProviders = Object.keys(extraProviders).length > 0;
-
-  return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <WorkbenchCardFrame
-          icon="jimu"
-          title="JiMu-API 中转站"
-          subtitle={JIMU_SITE_URL}
-          badgeText="中转"
-          isActive={isJimuActive}
-          onOpenWebsite={() => onOpenWebsite(JIMU_SITE_URL)}
-          onEdit={jimuProvider ? () => onEdit(jimuProvider) : undefined}
-          onOpenTerminal={
-            jimuProvider && onOpenTerminal
-              ? () => onOpenTerminal(jimuProvider)
-              : undefined
-          }
-          footer={jimuFooter}
-        >
-          {jimuBody}
-        </WorkbenchCardFrame>
-
-        <WorkbenchCardFrame
-          icon="openai"
-          title="OpenAI Official"
-          subtitle={OPENAI_OFFICIAL_URL}
-          badgeText="官方"
-          isActive={isOfficialActive}
-          onOpenWebsite={() =>
-            onOpenWebsite(officialProvider?.websiteUrl || OPENAI_OFFICIAL_URL)
-          }
-          onEdit={officialProvider ? () => onEdit(officialProvider) : undefined}
-          onOpenTerminal={
-            officialProvider && onOpenTerminal
-              ? () => onOpenTerminal(officialProvider)
-              : undefined
-          }
-          footer={officialFooter}
-        >
-          {officialBody}
-        </WorkbenchCardFrame>
-      </div>
-
-      {hasExtraProviders && (
-        <div className="space-y-2">
-          <div className="text-caption font-medium text-fg-2">
-            其他已导入或手动配置项
-          </div>
-          <ProviderList
-            providers={extraProviders}
-            currentProviderId={currentProviderId}
-            appId={appId}
-            isLoading={isLoading}
-            onSwitch={(provider) => void onSwitch(provider)}
-            onEdit={onEdit}
-            onDelete={onDelete}
-            onDuplicate={onDuplicate}
-            onConfigureUsage={onConfigureUsage}
-            onOpenWebsite={onOpenWebsite}
-            onOpenTerminal={onOpenTerminal}
-            onCreate={onCreate}
-            searchOpen={searchOpen}
-            onSearchOpenChange={onSearchOpenChange}
-            searchSlot={searchSlot}
-            switchMode={switchMode}
-          />
-        </div>
-      )}
+      </section>
     </div>
   );
 }

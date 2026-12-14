@@ -935,6 +935,12 @@ pub fn run() {
                 Ok(_) => {}
                 Err(e) => log::warn!("✗ Failed to seed Codex official provider: {e}"),
             }
+            if let Err(e) = app_state.db.ensure_official_seed_by_id(
+                crate::database::CODEX_OFFICIAL_PROVIDER_ID,
+                crate::app_config::AppType::Codex,
+            ) {
+                log::warn!("✗ Failed to ensure Codex official provider: {e}");
+            }
             if let Err(e) = app_state.db.cleanup_redundant_codex_default_official() {
                 log::warn!("✗ Failed to clean up redundant Codex default provider: {e}");
             }

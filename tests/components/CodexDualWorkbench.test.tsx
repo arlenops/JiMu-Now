@@ -1,0 +1,313 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CodexDualWorkbench } from "@/components/providers/CodexDualWorkbench";
+import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
+import type { Provider } from "@/types";
+import { server } from "../msw/server";
+import { createTestQueryClient } from "../utils/testQueryClient";
+
+const TAURI_ENDPOINT = "http://tauri.local";
+
+vi.mock("sonner", () => ({
+  toast: {
+    success: vi.fn(),
+    info: vi.fn(),
+    warning: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+
+function makeJimuProvider(): Provider {
+  return {
+    id: "jimu-api",
+    name: "JiMu-API",
+    websiteUrl: "https://api.jimu88.com",
+    category: "third_party",
+    icon: "jimu",
+    settingsConfig: {
+      auth: { OPENAI_API_KEY: "sk-jimu-secret" },
+      config: [
+        'model_provider = "custom"',
+        'model = "gpt-5.4"',
+        "",
+        "[model_providers.custom]",
+        'name = "JiMu-API"',
+        'base_url = "https://api.jimu88.com/v1"',
+        'wire_api = "responses"',
+        "requires_openai_auth = true",
+      ].join("\n"),
+      modelCatalog: {
+        models: [
+          {
+            model: "gpt-5.4",
+            displayName: "gpt-5.4",
+            contextWindow: 272000,
+            reasoningLevels: ["none", "low", "medium", "high", "xhigh"],
+          },
+        ],
+      },
+    },
+  };
+}
+
+function makeOfficialProvider(): Provider {
+  return {
+    id: CODEX_OFFICIAL_PROVIDER_ID,
+    name: "OpenAI Official",
+    websiteUrl: "https://chatgpt.com/codex",
+    category: "official",
+    icon: "openai",
+    settingsConfig: {
+      auth: {},
+      config: "",
+    },
+  };
+}
+
+function renderWorkbench(providers?: Record<string, Provider>) {
+  const client = createTestQueryClient();
+  const initialProviders = providers ?? {
+    "jimu-api": makeJimuProvider(),
+    [CODEX_OFFICIAL_PROVIDER_ID]: makeOfficialProvider(),
+  };
+
+  return render(
+    <QueryClientProvider client={client}>
+      <CodexDualWorkbench
+        providers={initialProviders}
+        currentProviderId="jimu-api"
+        directId="jimu-api"
+        activeMode="direct"
+        appId="codex"
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+        onOpenTerminal={vi.fn()}
+        onCreate={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+describe("CodexDualWorkbench", () => {
+  const updatedPayloads: Array<{ provider: Provider; app: string }> = [];
+
+  beforeEach(() => {
+    updatedPayloads.length = 0;
+    Element.prototype.scrollIntoView = vi.fn();
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/jimu_account_status`, () =>
+        HttpResponse.json({
+          loggedIn: true,
+          user: {
+            id: 1,
+            email: "arlenops@outlook.com",
+            username: "arlenops",
+            balance: 6682.03,
+          },
+          keys: [
+            {
+              id: 101,
+              name: "codex-pro",
+              keyMasked: "sk-883...71a9",
+              status: "active",
+              groupId: 3,
+              groupName: "Codex Dedicated",
+              platform: "openai",
+              rateMultiplier: 0.88,
+            },
+          ],
+          groups: [],
+          selectedKeyId: 101,
+          appliedKeyId: 101,
+          appliedKeyMasked: "sk-883...71a9",
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/get_usage_summary`, () =>
+        HttpResponse.json({
+          totalRequests: 12,
+          totalCost: "32.81",
+          totalInputTokens: 1000,
+          totalOutputTokens: 500,
+          totalCacheCreationTokens: 0,
+          totalCacheReadTokens: 0,
+          successRate: 1,
+          realTotalTokens: 1500,
+          cacheHitRate: 0,
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/update_provider`, async ({ request }) => {
+        const body = (await request.json()) as {
+          provider: Provider;
+          app: string;
+        };
+        updatedPayloads.push(body);
+        return HttpResponse.json(true);
+      }),
+    );
+  });
+
+  it("renders stacked JiMu-API metrics, inline model catalog, and OpenAI Official section", async () => {
+    renderWorkbench();
+
+    const activeSection = screen.getByRole("region", { name: "当前线路" });
+    expect(within(activeSection).getByText("JiMu-API 中转站")).toBeInTheDocument();
+    expect(within(activeSection).getByText("使用中")).toBeInTheDocument();
+
+    expect(
+      await within(activeSection).findByText("arlenops@outlook.com"),
+    ).toBeInTheDocument();
+    expect(within(activeSection).getByText("$6,682.03")).toBeInTheDocument();
+    expect(within(activeSection).getByText("$32.81")).toBeInTheDocument();
+    expect(
+      within(activeSection).getAllByText("0.88×").length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(within(activeSection).getByText("codex-pro")).toBeInTheDocument();
+    expect(
+      within(activeSection).getByText("已写入本地并生效"),
+    ).toBeInTheDocument();
+
+    const modelSection = screen.getByRole("region", { name: "模型列表" });
+    expect(
+      within(modelSection).getByText("修改后需要重启 Codex 才会生效"),
+    ).toBeInTheDocument();
+    expect(within(modelSection).getByText("272K")).toBeInTheDocument();
+    expect(within(modelSection).getByText("none")).toBeInTheDocument();
+    expect(within(modelSection).getByText("low → xhigh")).toBeInTheDocument();
+    expect(within(modelSection).getByText("全部默认")).toBeInTheDocument();
+
+    expect(screen.getByText("其他线路")).toBeInTheDocument();
+    const officialSection = screen.getByRole("region", {
+      name: "OpenAI Official",
+    });
+    expect(
+      within(officialSection).getByRole("button", {
+        name: /切换到 OpenAI 官方/,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("expands a model row, edits display name & context window, and saves via update_provider", async () => {
+    const user = userEvent.setup();
+    renderWorkbench();
+
+    const modelSection = screen.getByRole("region", { name: "模型列表" });
+    await user.click(
+      within(modelSection).getByRole("button", { name: "展开编辑" }),
+    );
+
+    const displayNameInput =
+      within(modelSection).getByLabelText("菜单显示名");
+    const contextInput = within(modelSection).getByLabelText("上下文窗口");
+
+    await user.clear(displayNameInput);
+    await user.type(displayNameInput, "GPT-5.4 Pro");
+    await user.clear(contextInput);
+    await user.type(contextInput, "512000");
+
+    const saveButtons = within(modelSection).getAllByRole("button", {
+      name: "保存修改",
+    });
+    expect(saveButtons).toHaveLength(2);
+    await user.click(saveButtons[1]);
+
+    await waitFor(() => expect(updatedPayloads).toHaveLength(1));
+    const savedProvider = updatedPayloads[0].provider;
+    expect(updatedPayloads[0].app).toBe("codex");
+    expect(savedProvider.settingsConfig.config).toContain('wire_api = "responses"');
+    expect(savedProvider.settingsConfig.modelCatalog).toEqual({
+      models: [
+        {
+          model: "gpt-5.4",
+          displayName: "GPT-5.4 Pro",
+          contextWindow: 512000,
+          reasoningLevels: ["none", "low", "medium", "high", "xhigh"],
+        },
+      ],
+    });
+  });
+
+  it("supports adding a draft row, discarding blank draft without saving, and immediately persisting deletion of a saved row", async () => {
+    const user = userEvent.setup();
+    renderWorkbench();
+
+    const modelSection = screen.getByRole("region", { name: "模型列表" });
+    await user.click(
+      within(modelSection).getByRole("button", { name: /手动添加/ }),
+    );
+
+    expect(within(modelSection).getByText("待保存")).toBeInTheDocument();
+    const deleteButtons = within(modelSection).getAllByRole("button", {
+      name: "删除模型",
+    });
+    expect(deleteButtons).toHaveLength(2);
+
+    // 删除新建空白草稿：不写库
+    await user.click(deleteButtons[1]);
+    expect(within(modelSection).queryByText("待保存")).not.toBeInTheDocument();
+    expect(updatedPayloads).toHaveLength(0);
+
+    // 删除已保存的模型行：立即持久化并移除 modelCatalog
+    await user.click(
+      within(modelSection).getByRole("button", { name: "删除模型" }),
+    );
+
+    await waitFor(() => expect(updatedPayloads).toHaveLength(1));
+    expect(updatedPayloads[0].provider.settingsConfig.modelCatalog).toBeUndefined();
+  });
+
+  it("hides add-provider actions and ignores non-built-in providers in both logged-in and logged-out states", async () => {
+    renderWorkbench({
+      "jimu-api": makeJimuProvider(),
+      [CODEX_OFFICIAL_PROVIDER_ID]: makeOfficialProvider(),
+      "custom-extra": {
+        id: "custom-extra",
+        name: "Third Party Extra",
+        websiteUrl: "https://example.com",
+        category: "third_party",
+        settingsConfig: { auth: {}, config: "" },
+      },
+    });
+
+    await screen.findByText("arlenops@outlook.com");
+    expect(screen.queryByText("Third Party Extra")).not.toBeInTheDocument();
+    expect(screen.queryByText("其他已导入或手动配置项")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /添加供应商|手动填写 Key|添加 OpenAI 官方预设/ }),
+    ).not.toBeInTheDocument();
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/jimu_account_status`, () =>
+        HttpResponse.json({
+          loggedIn: false,
+          user: null,
+          keys: [],
+          groups: [],
+          selectedKeyId: null,
+          appliedKeyId: null,
+          appliedKeyMasked: null,
+        }),
+      ),
+    );
+
+    renderWorkbench({
+      "jimu-api": makeJimuProvider(),
+    });
+
+    expect(
+      await screen.findByRole("button", { name: "登录 JiMu 账号并自动拉取密钥" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("内置 OpenAI 官方配置尚未就绪，请稍候或重启应用。"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /添加供应商|手动填写 Key|添加 OpenAI 官方预设/ }),
+    ).not.toBeInTheDocument();
+  });
+});

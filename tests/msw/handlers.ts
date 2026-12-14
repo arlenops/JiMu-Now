@@ -506,6 +506,17 @@ export const handlers = [
       cacheHitRate: 0,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/jimu_account_status`, () =>
+    success({
+      loggedIn: false,
+      user: null,
+      keys: [],
+      groups: [],
+      selectedKeyId: null,
+      appliedKeyId: null,
+      appliedKeyMasked: null,
+    }),
+  ),
   http.post(`${TAURI_ENDPOINT}/auth_get_status`, async ({ request }) => {
     const { authProvider } = await withJson<{ authProvider: string }>(request);
     return success({

@@ -398,6 +398,7 @@ function App() {
   const currentModeView =
     providerModeView?.app === activeApp ? providerModeView.view : undefined;
   const openAddProvider = (modeView: AppMode | undefined) => {
+    if (activeApp === "codex") return;
     setFormModeView(modeView);
     setIsAddOpen(true);
   };
@@ -1568,6 +1569,7 @@ function App() {
             </Button>
           )}
           {currentView === "providers" &&
+            activeApp !== "codex" &&
             (settingsData?.showProviderSearch ?? true) && (
               <HoverTip
                 content={t("provider.searchButtonTip", {
@@ -1586,7 +1588,7 @@ function App() {
                 </Button>
               </HoverTip>
             )}
-          {currentView === "providers" && (
+          {currentView === "providers" && activeApp !== "codex" && (
             <Button
               variant="solid"
               size="regular"
@@ -1652,7 +1654,8 @@ function App() {
       editProviderStore.open(provider, currentModeView),
     onDelete: (provider: Provider) =>
       setConfirmAction({ provider, action: "delete" }),
-    onDuplicate: handleDuplicateProvider,
+    onDuplicate:
+      activeApp === "codex" ? undefined : handleDuplicateProvider,
     onConfigureUsage: openUsageScriptModal,
     onOpenWebsite: handleOpenWebsite,
     onOpenTerminal:
@@ -1663,7 +1666,10 @@ function App() {
       activeApp === "copilot"
         ? setTerminalProvider
         : undefined,
-    onCreate: () => openAddProvider(currentModeView),
+    onCreate:
+      activeApp === "codex"
+        ? undefined
+        : () => openAddProvider(currentModeView),
     searchOpen: providerSearchOpen,
     onSearchOpenChange: setProviderSearchOpen,
   };
@@ -2000,7 +2006,7 @@ function App() {
       </div>
 
       <Suspense fallback={null}>
-        {(isAddOpen || hasOpenedAdd) && (
+        {activeApp !== "codex" && (isAddOpen || hasOpenedAdd) && (
           <AddProviderDialog
             open={isAddOpen}
             onOpenChange={setIsAddOpen}

@@ -1,0 +1,26 @@
+{
+  "version": "1.0.3",
+  "items": [
+    {
+      "type": "improve",
+      "zh": "重构 Codex 直连界面，分层展示账户余额、消耗、倍率与官方切换",
+      "zh-TW": "重構 Codex 直連介面，分層展示帳戶餘額、消耗、倍率與官方切換",
+      "ja": "Codex 直結画面を刷新し残高・消費・倍率・公式切替を整理",
+      "en": "Redesigned Codex Direct workbench with metrics, key switcher, and Official toggle"
+    },
+    {
+      "type": "new",
+      "zh": "在 Codex 直连主界面直接拉出模型列表，支持拉取、添加、拖拽与行内编辑",
+      "zh-TW": "在 Codex 直連主介面直接拉出模型列表，支援拉取、新增、拖拽與行內編輯",
+      "ja": "Codex 直結画面にモデル一覧を直接表示し取得・追加・並べ替えに対応",
+      "en": "Added inline Codex model catalog table with fetch picker, drag sort, and inline edit"
+    },
+    {
+      "type": "improve",
+      "zh": "精简 Codex 入口：移除添加供应商与聚合页签，专注内置 JiMu 与官方",
+      "zh-TW": "精簡 Codex 入口：移除新增供應商與聚合分頁，專注內建 JiMu 與官方",
+      "ja": "Codex の追加ボタンと統合タブを非表示にし内蔵 JiMu と公式に統一",
+      "en": "Simplified Codex view: removed Add Provider and Stack tab for built-in routes only"
+    }
+  ]
+}

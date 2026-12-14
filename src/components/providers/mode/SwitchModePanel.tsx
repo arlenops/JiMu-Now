@@ -92,8 +92,19 @@ interface SwitchModePanelProps extends ListCallbacks {
 }
 
 /** Gemini CLI、Grok Build、Claude Desktop 没有聚合模式（Q6）：那一格隐藏，前两格位置不变。 */
-const modesFor = (app: AppIdWith<"routeMode">): AppMode[] =>
-  appHas(app, "stack") ? ["direct", "route", "stack"] : ["direct", "route"];
+const modesFor = (
+  app: AppIdWith<"routeMode">,
+  activeMode?: AppMode,
+): AppMode[] => {
+  if (app === "codex") {
+    return activeMode === "stack"
+      ? ["direct", "route", "stack"]
+      : ["direct", "route"];
+  }
+  return appHas(app, "stack")
+    ? ["direct", "route", "stack"]
+    : ["direct", "route"];
+};
 
 /**
  * 切换式应用的供应商页（v7 S1–S3）：模式行 → 通知槽 → 按查看的模式分区的列表。
@@ -118,9 +129,9 @@ export function SwitchModePanel({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const appName = APP_DISPLAY_NAME[app];
-  const modes = modesFor(app);
 
   const { data: modeView } = useAppMode(app);
+  const modes = modesFor(app, modeView?.mode);
   const active: AppMode =
     modeView && modes.includes(modeView.mode) ? modeView.mode : "direct";
   const directId = modeView?.directProviderId ?? null;

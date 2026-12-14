@@ -39,6 +39,9 @@ interface FetchedModelPickerProps {
    * 和加入后补参数用的是同一套查法，看到的就是会补进去的值。
    */
   metadataSource?: ModelMetadataSourceProps;
+  /** 可选自定义触发按钮样式与文案（不传时沿用默认弹窗触发形态） */
+  triggerClassName?: string;
+  triggerLabel?: string;
 }
 
 /** 窗口按 2 的幂整除时用 1024 进位（262144 → 256K），否则按 1000（200000 → 200K）。 */
@@ -65,6 +68,8 @@ export function FetchedModelPicker({
   onFetch,
   isFetching,
   metadataSource,
+  triggerClassName,
+  triggerLabel,
 }: FetchedModelPickerProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -92,7 +97,7 @@ export function FetchedModelPicker({
         size="sm"
         onClick={hasModels ? () => setOpen(true) : startFetch}
         disabled={isFetching}
-        className="h-7 gap-1"
+        className={cn("h-7 gap-1", triggerClassName)}
       >
         {isFetching ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -101,9 +106,10 @@ export function FetchedModelPicker({
         ) : (
           <Download className="h-3.5 w-3.5" />
         )}
-        {hasModels
-          ? t("providerForm.modelPicker.title")
-          : t("providerForm.fetchModels")}
+        {triggerLabel ??
+          (hasModels
+            ? t("providerForm.modelPicker.title")
+            : t("providerForm.fetchModels"))}
       </Button>
 
       {/* 弹窗内容只在打开时挂载：每次打开按当时的列表重新起草勾选 */}
@@ -135,7 +141,10 @@ function FetchedModelPickerBody({
   onFetch,
   isFetching,
   metadataSource,
-}: Omit<FetchedModelPickerProps, "onApply"> & {
+}: Omit<
+  FetchedModelPickerProps,
+  "onApply" | "triggerClassName" | "triggerLabel"
+> & {
   onApply: (selection: FetchedModelSelection) => void;
   onCancel: () => void;
 }) {
