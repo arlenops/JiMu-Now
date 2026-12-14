@@ -807,6 +807,20 @@ pub struct AppSettings {
     // ===== 本机自动迁移状态 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_migrations: Option<LocalMigrations>,
+
+    // ===== Codex 桌面端与增强功能 =====
+    /// 官方 Codex 桌面端是否启用中文汉化（运行期通过本机 CDP 注入覆盖，不修改客户端文件）。
+    #[serde(default)]
+    pub codex_chinese_ui: bool,
+    /// 是否已首次自动安装内置生图 MCP（尊重用户后续主动删除）。
+    #[serde(default)]
+    pub codex_image_mcp_auto_installed: bool,
+    /// 是否已首次自动安装内置生图 Skill（尊重用户后续主动删除）。
+    #[serde(default)]
+    pub codex_image_skill_auto_installed: bool,
+    /// 上次同步写入 SSOT 的内置生图 Skill 内容哈希（用于升级静默覆盖）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_image_skill_hash: Option<String>,
 }
 
 fn default_show_in_tray() -> bool {
@@ -916,6 +930,10 @@ impl Default for AppSettings {
             backup_max_total_mb: None,
             preferred_terminal: None,
             local_migrations: None,
+            codex_chinese_ui: false,
+            codex_image_mcp_auto_installed: false,
+            codex_image_skill_auto_installed: false,
+            codex_image_skill_hash: None,
         }
     }
 }
@@ -1252,7 +1270,7 @@ pub fn update_settings(mut new_settings: AppSettings) -> Result<(), AppError> {
     Ok(())
 }
 
-fn mutate_settings<F>(mutator: F) -> Result<(), AppError>
+pub(crate) fn mutate_settings<F>(mutator: F) -> Result<(), AppError>
 where
     F: FnOnce(&mut AppSettings),
 {

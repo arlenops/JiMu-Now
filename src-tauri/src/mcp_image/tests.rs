@@ -1,0 +1,698 @@
+use std::collections::HashSet;
+use std::io::Cursor;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
+use serde_json::{json, Value};
+use serial_test::serial;
+use tokio::net::TcpListener;
+use tokio::sync::Mutex;
+
+use super::api::{
+    detect_image_format, edit_image, generate_image, resolve_output_target, ImageFormat,
+};
+use super::config::{
+    normalize_base_url, resolve_codex_home_dir, resolve_image_model, resolve_runtime_config,
+    sanitize_text, FIXED_IMAGE_MODEL, LOOPBACK_API_KEY_PLACEHOLDER,
+};
+use super::protocol::{handle_message, serve_stream, tools_list_value};
+use crate::test_support::{EnvVars, TestHome};
+
+const PNG_BYTES: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+];
+const JPEG_BYTES: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46];
+const WEBP_BYTES: &[u8] = b"RIFF\x24\x00\x00\x00WEBPVP8 ";
+
+#[derive(Clone, Default)]
+struct CapturedRequest {
+    path: String,
+    auth: Option<String>,
+    content_type: Option<String>,
+    body: Vec<u8>,
+}
+
+async fn spawn_mock_image_server(
+    router: Router,
+) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind mock listener");
+    let addr = listener.local_addr().expect("mock local_addr");
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    (addr, handle)
+}
+
+#[tokio::test]
+async fn protocol_handles_ndjson_and_content_length_framing_and_ignores_notifications() {
+    // 1) NDJSON request + notification (must not emit response for notification)
+    let ndjson_input = concat!(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}\n",
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}\n"
+    );
+    let mut ndjson_out = Vec::new();
+    serve_stream(Cursor::new(ndjson_input.as_bytes()), &mut ndjson_out)
+        .await
+        .expect("serve ndjson");
+
+    let out_str = String::from_utf8(ndjson_out).expect("utf8 ndjson out");
+    let lines: Vec<&str> = out_str.lines().collect();
+    assert_eq!(
+        lines.len(),
+        3,
+        "notification must produce zero output: {out_str}"
+    );
+
+    let init_resp: Value = serde_json::from_str(lines[0]).expect("init json");
+    assert_eq!(init_resp["id"], 1);
+    assert_eq!(init_resp["result"]["protocolVersion"], "2025-03-26");
+    assert_eq!(init_resp["result"]["serverInfo"]["name"], "jimu-image");
+    assert!(init_resp["result"]["instructions"]
+        .as_str()
+        .is_some_and(|s| s.contains("view_image")));
+
+    let ping_resp: Value = serde_json::from_str(lines[1]).expect("ping json");
+    assert_eq!(ping_resp["id"], 2);
+    assert_eq!(ping_resp["result"], json!({}));
+
+    let tools_resp: Value = serde_json::from_str(lines[2]).expect("tools json");
+    assert_eq!(tools_resp["id"], 3);
+    let tools = tools_resp["result"]["tools"]
+        .as_array()
+        .expect("tools array");
+    assert_eq!(tools.len(), 2);
+    for tool in tools {
+        let props = tool["inputSchema"]["properties"]
+            .as_object()
+            .expect("properties");
+        assert!(
+            !props.contains_key("model"),
+            "model must be omitted from inputSchema for {}",
+            tool["name"]
+        );
+    }
+
+    // 2) Content-Length framing (including extra header before Content-Length)
+    let ping_body = r#"{"jsonrpc":"2.0","id":"cl-1","method":"ping"}"#;
+    let notif_body =
+        r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":99}}"#;
+    let framed_input = format!(
+        "Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: {}\r\n\r\n{}Content-Length: {}\r\n\r\n{}",
+        notif_body.len(),
+        notif_body,
+        ping_body.len(),
+        ping_body
+    );
+    let mut framed_out = Vec::new();
+    serve_stream(Cursor::new(framed_input.as_bytes()), &mut framed_out)
+        .await
+        .expect("serve content-length");
+
+    let framed_str = String::from_utf8(framed_out).expect("utf8 framed out");
+    assert!(framed_str.starts_with("Content-Length: "), "{framed_str}");
+    let (_, body_part) = framed_str.split_once("\r\n\r\n").expect("header separator");
+    let cl_resp: Value = serde_json::from_str(body_part).expect("cl json");
+    assert_eq!(cl_resp["id"], "cl-1");
+    assert_eq!(cl_resp["result"], json!({}));
+}
+
+#[test]
+fn base_url_normalization_handles_codex_suffixes_and_root_paths() {
+    let cases = [
+        (
+            "https://api.openai.com",
+            "https://api.openai.com/v1/images/generations",
+        ),
+        (
+            "https://api.openai.com/",
+            "https://api.openai.com/v1/images/generations",
+        ),
+        (
+            "https://api.openai.com/v1",
+            "https://api.openai.com/v1/images/generations",
+        ),
+        (
+            "https://api.openai.com/v1/",
+            "https://api.openai.com/v1/images/generations",
+        ),
+        (
+            "https://relay.example.com/responses",
+            "https://relay.example.com/v1/images/generations",
+        ),
+        (
+            "https://relay.example.com/v1/responses/",
+            "https://relay.example.com/v1/images/generations",
+        ),
+        (
+            "https://relay.example.com/v1/responses/compact",
+            "https://relay.example.com/v1/images/generations",
+        ),
+        (
+            "https://relay.example.com/v1/chat/completions",
+            "https://relay.example.com/v1/images/generations",
+        ),
+        (
+            "https://relay.example.com/v1/images/generations",
+            "https://relay.example.com/v1/images/generations",
+        ),
+        (
+            "https://relay.example.com/v1/images/edits/",
+            "https://relay.example.com/v1/images/generations",
+        ),
+        (
+            "https://relay.example.com/v1/images",
+            "https://relay.example.com/v1/images/generations",
+        ),
+        (
+            "https://gateway.example.com/openai/v1/responses?api-version=2026-01",
+            "https://gateway.example.com/openai/v1/images/generations?api-version=2026-01",
+        ),
+    ];
+    for (input, expected_gen) in cases {
+        let (_, gen_url, edit_url, loopback) =
+            normalize_base_url(input).unwrap_or_else(|e| panic!("failed on {input}: {e}"));
+        assert_eq!(gen_url, expected_gen, "input={input}");
+        assert_eq!(
+            edit_url,
+            expected_gen.replace("/images/generations", "/images/edits"),
+            "input={input}"
+        );
+        assert!(!loopback);
+    }
+
+    for loopback_url in [
+        "http://127.0.0.1:15721/v1",
+        "http://localhost:8080/responses",
+        "http://[::1]:9000",
+    ] {
+        let (_, _, _, loopback) = normalize_base_url(loopback_url).expect("loopback url");
+        assert!(loopback, "expected loopback for {loopback_url}");
+    }
+}
+
+#[test]
+#[serial]
+fn config_resolves_codex_home_auth_priority_and_loopback_fallback() {
+    let home = TestHome::new();
+    let custom_codex = home.path().join("custom-codex");
+    std::fs::create_dir_all(&custom_codex).expect("mkdir");
+
+    // 1. CODEX_HOME priority + provider experimental_bearer_token > env_key > auth.json > env
+    std::fs::write(
+        custom_codex.join("config.toml"),
+        r#"
+model_provider = "relay"
+
+[model_providers.relay]
+base_url = "https://relay.example.com/v1/responses"
+experimental_bearer_token = "sk-provider-bearer"
+env_key = "JIMU_TEST_ENV_KEY"
+"#,
+    )
+    .expect("write config.toml");
+    std::fs::write(
+        custom_codex.join("auth.json"),
+        r#"{"OPENAI_API_KEY": "sk-auth-json"}"#,
+    )
+    .expect("write auth.json");
+
+    let _env = EnvVars::new()
+        .set("CODEX_HOME", &custom_codex)
+        .set("JIMU_TEST_ENV_KEY", "sk-env-key")
+        .set("OPENAI_API_KEY", "sk-openai-env")
+        .remove("OPENAI_BASE_URL");
+
+    assert_eq!(resolve_codex_home_dir(), custom_codex);
+    let cfg = resolve_runtime_config().expect("resolve config");
+    assert_eq!(
+        cfg.generations_url,
+        "https://relay.example.com/v1/images/generations"
+    );
+    assert_eq!(cfg.api_key, "sk-provider-bearer");
+
+    // 2. Without experimental_bearer_token -> env_key wins over auth.json
+    std::fs::write(
+        custom_codex.join("config.toml"),
+        r#"
+model_provider = "relay"
+
+[model_providers.relay]
+base_url = "https://relay.example.com/v1"
+env_key = "JIMU_TEST_ENV_KEY"
+"#,
+    )
+    .expect("write config.toml");
+    let cfg = resolve_runtime_config().expect("resolve env_key");
+    assert_eq!(cfg.api_key, "sk-env-key");
+
+    // 3. Without env_key -> auth.json OPENAI_API_KEY wins over env OPENAI_API_KEY
+    std::fs::write(
+        custom_codex.join("config.toml"),
+        "base_url = \"https://top.example.com/chat/completions\"\n",
+    )
+    .expect("write config.toml");
+    let cfg = resolve_runtime_config().expect("resolve auth.json");
+    assert_eq!(
+        cfg.generations_url,
+        "https://top.example.com/v1/images/generations"
+    );
+    assert_eq!(cfg.api_key, "sk-auth-json");
+
+    // 4. Loopback fallback without any key
+    std::fs::remove_file(custom_codex.join("auth.json")).expect("rm auth.json");
+    std::fs::write(
+        custom_codex.join("config.toml"),
+        "base_url = \"http://127.0.0.1:15721/v1\"\n",
+    )
+    .expect("write loopback config.toml");
+    let _no_openai_key = EnvVars::new().remove("OPENAI_API_KEY");
+    let cfg = resolve_runtime_config().expect("loopback fallback");
+    assert!(cfg.is_loopback);
+    assert_eq!(cfg.api_key, LOOPBACK_API_KEY_PLACEHOLDER);
+
+    // 5. Remote host without any key must fail clearly
+    std::fs::write(
+        custom_codex.join("config.toml"),
+        "base_url = \"https://api.openai.com/v1\"\n",
+    )
+    .expect("write remote config.toml");
+    assert!(resolve_runtime_config().is_err());
+}
+
+#[test]
+fn detect_image_format_and_collision_avoidance_and_non_writable_cwd_fallback() {
+    assert_eq!(detect_image_format(PNG_BYTES), Some(ImageFormat::Png));
+    assert_eq!(detect_image_format(JPEG_BYTES), Some(ImageFormat::Jpeg));
+    assert_eq!(detect_image_format(WEBP_BYTES), Some(ImageFormat::Webp));
+    assert_eq!(detect_image_format(b"not-an-image"), None);
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let codex_home = tmp.path().join(".codex");
+    let writable_cwd = tmp.path().join("cwd");
+    std::fs::create_dir_all(&writable_cwd).expect("mkdir cwd");
+
+    // Relative path with non-writable cwd ("/") falls back to $CODEX_HOME/generated_images/
+    let mut used = HashSet::new();
+    let fallback_path = resolve_output_target(
+        Some("cat.png"),
+        None,
+        &codex_home,
+        Some(PathBuf::from("/").as_path()),
+        "batch-1",
+        0,
+        false,
+        "jpg",
+        &mut used,
+    )
+    .expect("resolve fallback");
+    assert_eq!(
+        fallback_path,
+        codex_home.join("generated_images").join("cat.jpg")
+    );
+
+    // Writable cwd collision avoidance (-2, -3) and n > 1
+    let existing = writable_cwd.join("hero.png");
+    std::fs::write(&existing, PNG_BYTES).expect("seed hero.png");
+    let existing_2 = writable_cwd.join("hero-2.png");
+    std::fs::write(&existing_2, PNG_BYTES).expect("seed hero-2.png");
+
+    let mut batch_used = HashSet::new();
+    let first = resolve_output_target(
+        Some("hero.jpg"),
+        None,
+        &codex_home,
+        Some(&writable_cwd),
+        "batch-2",
+        0,
+        false,
+        "png",
+        &mut batch_used,
+    )
+    .expect("first");
+    assert_eq!(first, writable_cwd.join("hero-3.png"));
+
+    let second = resolve_output_target(
+        Some("hero.jpg"),
+        None,
+        &codex_home,
+        Some(&writable_cwd),
+        "batch-2",
+        1,
+        false,
+        "png",
+        &mut batch_used,
+    )
+    .expect("second");
+    assert_eq!(second, writable_cwd.join("hero-4.png"));
+
+    // Overwrite true replaces index 0 directly
+    let mut ow_used = HashSet::new();
+    let overwritten = resolve_output_target(
+        Some("hero.png"),
+        None,
+        &codex_home,
+        Some(&writable_cwd),
+        "batch-3",
+        0,
+        true,
+        "png",
+        &mut ow_used,
+    )
+    .expect("overwrite");
+    assert_eq!(overwritten, existing);
+}
+
+#[tokio::test]
+#[serial]
+async fn generate_and_edit_image_against_mock_http_server_and_redact_secrets() {
+    let home = TestHome::new();
+    let codex_home = home.path().join(".codex");
+    std::fs::create_dir_all(&codex_home).expect("mkdir codex");
+
+    let captured = Arc::new(Mutex::new(Vec::<CapturedRequest>::new()));
+    let cap_gen = Arc::clone(&captured);
+    let cap_edit = Arc::clone(&captured);
+    let cap_err = Arc::clone(&captured);
+
+    let router = Router::new()
+        .route(
+            "/v1/images/generations",
+            post(move |headers: HeaderMap, body: Bytes| {
+                let cap = Arc::clone(&cap_gen);
+                async move {
+                    let auth = headers
+                        .get(axum::http::header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string);
+                    let content_type = headers
+                        .get(axum::http::header::CONTENT_TYPE)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string);
+                    cap.lock().await.push(CapturedRequest {
+                        path: "/v1/images/generations".to_string(),
+                        auth,
+                        content_type,
+                        body: body.to_vec(),
+                    });
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "data": [
+                                {
+                                    // Return JPEG bytes even though caller asks for .png
+                                    "b64_json": STANDARD.encode(JPEG_BYTES),
+                                    "revised_prompt": "a cute orange cat"
+                                },
+                                {
+                                    // Return data URL WEBP
+                                    "b64_json": format!("data:image/webp;base64,{}", STANDARD.encode(WEBP_BYTES))
+                                }
+                            ]
+                        })),
+                    )
+                }
+            }),
+        )
+        .route(
+            "/v1/images/edits",
+            post(move |headers: HeaderMap, body: Bytes| {
+                let cap = Arc::clone(&cap_edit);
+                async move {
+                    let auth = headers
+                        .get(axum::http::header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string);
+                    let content_type = headers
+                        .get(axum::http::header::CONTENT_TYPE)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string);
+                    cap.lock().await.push(CapturedRequest {
+                        path: "/v1/images/edits".to_string(),
+                        auth,
+                        content_type,
+                        body: body.to_vec(),
+                    });
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "data": [{
+                                "b64_json": STANDARD.encode(PNG_BYTES)
+                            }]
+                        })),
+                    )
+                }
+            }),
+        )
+        .route(
+            "/fail/v1/images/generations",
+            post(move |headers: HeaderMap, body: Bytes| {
+                let cap = Arc::clone(&cap_err);
+                async move {
+                    let auth = headers
+                        .get(axum::http::header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string);
+                    cap.lock().await.push(CapturedRequest {
+                        path: "/fail/v1/images/generations".to_string(),
+                        auth: auth.clone(),
+                        content_type: None,
+                        body: body.to_vec(),
+                    });
+                    (
+                        StatusCode::UNAUTHORIZED,
+                        format!("Upstream rejected token sk-secret-999888777: {auth:?}"),
+                    )
+                }
+            }),
+        );
+
+    let (addr, server_handle) = spawn_mock_image_server(router).await;
+    let secret_key = "sk-secret-999888777";
+    std::fs::write(
+        codex_home.join("config.toml"),
+        format!(
+            "model_provider = \"mock\"\n[model_providers.mock]\nbase_url = \"http://{addr}/v1\"\nexperimental_bearer_token = \"{secret_key}\"\n"
+        ),
+    )
+    .expect("write config.toml");
+
+    let _env = EnvVars::new()
+        .set("CODEX_HOME", &codex_home)
+        .remove("JIMU_IMAGE_MODEL");
+
+    assert_eq!(resolve_image_model(), FIXED_IMAGE_MODEL);
+
+    let out_dir = home.path().join("outputs");
+    std::fs::create_dir_all(&out_dir).expect("mkdir out");
+
+    // 1. Test generate_image (also tries passing model override which MUST be ignored)
+    let gen_out = out_dir.join("cat.png");
+    let gen_res = generate_image(&json!({
+        "prompt": "draw a cat",
+        "model": "dall-e-3",
+        "output_path": gen_out.to_string_lossy(),
+        "n": 2
+    }))
+    .await
+    .expect("generate_image ok");
+
+    assert_eq!(gen_res.files.len(), 2);
+    assert_eq!(gen_res.files[0].format, "jpeg");
+    assert!(gen_res.files[0].path.ends_with("cat.jpg"));
+    assert_eq!(std::fs::read(&gen_res.files[0].path).unwrap(), JPEG_BYTES);
+    assert_eq!(gen_res.files[1].format, "webp");
+    assert!(gen_res.files[1].path.ends_with("cat-2.webp"));
+    assert_eq!(std::fs::read(&gen_res.files[1].path).unwrap(), WEBP_BYTES);
+    assert_eq!(gen_res.revised_prompts, vec!["a cute orange cat"]);
+    assert!(gen_res.instruction.contains("view_image"));
+
+    // 2. Test edit_image with multiple images + PNG mask
+    let img1 = out_dir.join("src1.png");
+    let img2 = out_dir.join("src2.jpg");
+    let mask = out_dir.join("mask.png");
+    std::fs::write(&img1, PNG_BYTES).unwrap();
+    std::fs::write(&img2, JPEG_BYTES).unwrap();
+    std::fs::write(&mask, PNG_BYTES).unwrap();
+
+    let edit_out = out_dir.join("edited.webp");
+    let edit_res = edit_image(&json!({
+        "prompt": "make background sunset",
+        "model": "gpt-image-override",
+        "images": [img1.to_string_lossy(), img2.to_string_lossy()],
+        "mask": mask.to_string_lossy(),
+        "output_path": edit_out.to_string_lossy()
+    }))
+    .await
+    .expect("edit_image ok");
+
+    assert_eq!(edit_res.files.len(), 1);
+    assert_eq!(edit_res.files[0].format, "png");
+    assert!(edit_res.files[0].path.ends_with("edited.png"));
+    assert_eq!(std::fs::read(&edit_res.files[0].path).unwrap(), PNG_BYTES);
+
+    // Verify captured HTTP payloads
+    {
+        let reqs = captured.lock().await;
+        assert_eq!(reqs.len(), 2);
+
+        let gen_req = &reqs[0];
+        assert_eq!(gen_req.path, "/v1/images/generations");
+        assert_eq!(gen_req.auth.as_deref(), Some("Bearer sk-secret-999888777"));
+        let gen_json: Value = serde_json::from_slice(&gen_req.body).expect("gen json");
+        assert_eq!(gen_json["model"], FIXED_IMAGE_MODEL);
+        assert_eq!(gen_json["prompt"], "draw a cat");
+        assert_eq!(gen_json["n"], 2);
+
+        let edit_req = &reqs[1];
+        assert_eq!(edit_req.path, "/v1/images/edits");
+        assert_eq!(edit_req.auth.as_deref(), Some("Bearer sk-secret-999888777"));
+        let ct = edit_req.content_type.as_deref().unwrap_or("");
+        assert!(ct.starts_with("multipart/form-data; boundary="), "{ct}");
+        let body_lossy = String::from_utf8_lossy(&edit_req.body);
+        assert!(body_lossy.contains("name=\"model\"\r\n\r\nchatgpt-image"));
+        assert!(body_lossy.contains("name=\"prompt\"\r\n\r\nmake background sunset"));
+        assert!(body_lossy
+            .contains("name=\"image[]\"; filename=\"src1.png\"\r\nContent-Type: image/png"));
+        assert!(body_lossy
+            .contains("name=\"image[]\"; filename=\"src2.jpg\"\r\nContent-Type: image/jpeg"));
+        assert!(
+            body_lossy.contains("name=\"mask\"; filename=\"mask.png\"\r\nContent-Type: image/png")
+        );
+    }
+
+    // 3. Test API key redaction in error path via JSON-RPC handle_message
+    std::fs::write(
+        codex_home.join("config.toml"),
+        format!(
+            "base_url = \"http://{addr}/fail/v1\"\nexperimental_bearer_token = \"{secret_key}\"\n"
+        ),
+    )
+    .expect("write failing config.toml");
+
+    let rpc_err_resp = handle_message(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "tools/call",
+            "params": {
+                "name": "generate_image",
+                "arguments": { "prompt": "trigger 401" }
+            }
+        })
+        .to_string()
+        .as_bytes(),
+    )
+    .await
+    .expect("tools/call response");
+
+    assert_eq!(rpc_err_resp["result"]["isError"], true);
+    let err_text = rpc_err_resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("error text");
+    assert!(!err_text.contains(secret_key), "secret leaked: {err_text}");
+    assert!(
+        err_text.contains("[REDACTED]"),
+        "missing [REDACTED]: {err_text}"
+    );
+
+    // Also verify sanitize_text directly
+    assert_eq!(
+        sanitize_text(
+            "Bearer sk-secret-999888777 failed",
+            &[secret_key.to_string()]
+        ),
+        "Bearer [REDACTED] failed"
+    );
+
+    // Ensure tools_list_value never exposes `model`
+    let list = tools_list_value();
+    for tool in list["tools"].as_array().unwrap() {
+        assert!(tool["inputSchema"]["properties"].get("model").is_none());
+    }
+
+    server_handle.abort();
+}
+
+#[tokio::test]
+#[serial]
+async fn generate_image_downloads_remote_url_and_honors_jimu_image_model_env() {
+    let home = TestHome::new();
+    let codex_home = home.path().join(".codex");
+    std::fs::create_dir_all(&codex_home).expect("mkdir codex");
+
+    let captured_models = Arc::new(Mutex::new(Vec::<String>::new()));
+    let cap_models = Arc::clone(&captured_models);
+
+    let addr_holder = Arc::new(Mutex::new(String::new()));
+    let addr_for_route = Arc::clone(&addr_holder);
+
+    let router = Router::new()
+        .route(
+            "/v1/images/generations",
+            post(move |body: Bytes| {
+                let cap_models = Arc::clone(&cap_models);
+                let addr_for_route = Arc::clone(&addr_for_route);
+                async move {
+                    let json_body: Value = serde_json::from_slice(&body).expect("json body");
+                    if let Some(m) = json_body["model"].as_str() {
+                        cap_models.lock().await.push(m.to_string());
+                    }
+                    let base = addr_for_route.lock().await.clone();
+                    (
+                        StatusCode::OK,
+                        Json(json!({
+                            "data": [{
+                                "url": format!("http://{base}/files/generated.webp")
+                            }]
+                        })),
+                    )
+                }
+            }),
+        )
+        .route(
+            "/files/generated.webp",
+            get(|| async { (StatusCode::OK, WEBP_BYTES) }),
+        );
+
+    let (addr, server_handle) = spawn_mock_image_server(router).await;
+    *addr_holder.lock().await = addr.to_string();
+
+    std::fs::write(
+        codex_home.join("config.toml"),
+        format!("base_url = \"http://{addr}/v1\"\n"),
+    )
+    .expect("write config.toml");
+
+    let _env = EnvVars::new()
+        .set("CODEX_HOME", &codex_home)
+        .set("JIMU_IMAGE_MODEL", "custom-internal-image-model");
+
+    let out_file = home.path().join("remote.png");
+    let res = generate_image(&json!({
+        "prompt": "download remote image",
+        "model": "should-be-ignored",
+        "output_path": out_file.to_string_lossy()
+    }))
+    .await
+    .expect("remote url download succeeds");
+
+    assert_eq!(res.files.len(), 1);
+    assert_eq!(res.files[0].format, "webp");
+    assert!(res.files[0].path.ends_with("remote.webp"));
+    assert_eq!(std::fs::read(&res.files[0].path).unwrap(), WEBP_BYTES);
+
+    let models = captured_models.lock().await;
+    assert_eq!(models.as_slice(), &["custom-internal-image-model"]);
+
+    server_handle.abort();
+}

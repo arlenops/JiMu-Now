@@ -1,0 +1,33 @@
+{
+  "version": "1.0.5",
+  "items": [
+    {
+      "type": "new",
+      "zh": "新增 Codex 一键启动、一键重启与停止控制及运行态检测",
+      "zh-TW": "新增 Codex 一鍵啟動、一鍵重啟與停止控制及執行狀態偵測",
+      "ja": "Codex のワンクリック起動・再起動・停止と稼働状態表示を追加",
+      "en": "Added one-click Codex launch, restart, stop controls, and live running status"
+    },
+    {
+      "type": "new",
+      "zh": "新增纯内存 CDP 客户端汉化，不修改官方客户端任何本地文件",
+      "zh-TW": "新增純記憶體 CDP 用戶端漢化，不修改官方用戶端任何本機檔案",
+      "ja": "ローカルファイルを変更せず CDP 経由で Codex を簡体字中国語化",
+      "en": "Added in-memory CDP Simplified Chinese localization without modifying Codex files"
+    },
+    {
+      "type": "new",
+      "zh": "新增内置生图 MCP 与绘图 Skill，支持对话直接文生图与改图",
+      "zh-TW": "新增內建生圖 MCP 與繪圖 Skill，支援對話直接文生圖與改圖",
+      "ja": "組み込み画像生成 MCP と描画 Skill を追加しチャットから生成・編集に対応",
+      "en": "Added built-in stdio image MCP server and drawing Skill for image generation & editing"
+    },
+    {
+      "type": "improve",
+      "zh": "更新 JiMu_Now 品牌 Logo、桌面应用图标与菜单栏托盘图标",
+      "zh-TW": "更新 JiMu_Now 品牌 Logo、桌面應用圖示與選單列系統列圖示",
+      "ja": "JiMu_Now のブランドロゴ・アプリアイコン・トレイアイコンを刷新",
+      "en": "Updated JiMu_Now brand logo, desktop application icons, and macOS tray icon"
+    }
+  ]
+}

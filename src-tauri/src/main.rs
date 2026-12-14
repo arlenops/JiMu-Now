@@ -2,6 +2,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    if std::env::args_os().skip(1).any(|arg| arg == "--mcp-image") {
+        std::process::exit(cc_switch_lib::mcp_image::run_stdio_server());
+    }
+
     #[cfg(target_os = "linux")]
     {
         // AppImage 的 GTK 启动钩子 (linuxdeploy-plugin-gtk.sh) 会无条件

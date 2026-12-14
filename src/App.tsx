@@ -137,6 +137,11 @@ import {
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
+import {
+  CodexDesktopHeaderActions,
+  CodexDesktopRestartBanner,
+  CodexDesktopStatusPill,
+} from "@/components/providers/CodexDesktopControls";
 import { CODEX_ONLY_VISIBLE_APPS } from "@/config/appConfig";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
 import { preloadOnIdle } from "@/lib/preloadOnIdle";
@@ -1537,7 +1542,9 @@ function App() {
         activeApp !== "codex"
       }
       titleExtra={
-        currentView === "providers" && modeAppId && activeApp !== "codex" ? (
+        currentView === "providers" && activeApp === "codex" ? (
+          <CodexDesktopStatusPill />
+        ) : currentView === "providers" && modeAppId ? (
           <div
             ref={setConnectionStatusSlot}
             className="ms-2 flex min-w-0 max-w-[280px] items-center"
@@ -1603,6 +1610,9 @@ function App() {
               {t("provider.addProvider")}
             </Button>
           )}
+          {currentView === "providers" && activeApp === "codex" && (
+            <CodexDesktopHeaderActions />
+          )}
           {currentView === "hermesMemory" && (
             <Suspense fallback={null}>
               <HermesMemorySaveButton />
@@ -1658,8 +1668,7 @@ function App() {
       editProviderStore.open(provider, currentModeView),
     onDelete: (provider: Provider) =>
       setConfirmAction({ provider, action: "delete" }),
-    onDuplicate:
-      activeApp === "codex" ? undefined : handleDuplicateProvider,
+    onDuplicate: activeApp === "codex" ? undefined : handleDuplicateProvider,
     onConfigureUsage: openUsageScriptModal,
     onOpenWebsite: handleOpenWebsite,
     onOpenTerminal:
@@ -1816,6 +1825,9 @@ function App() {
     return (
       <>
         {renderAppPageHeader()}
+        {activeApp === "codex" && currentView === "providers" && (
+          <CodexDesktopRestartBanner />
+        )}
         {renderAppSegments()}
         {isOpenClawView && openclawHealthWarnings.length > 0 && (
           <OpenClawHealthBanner warnings={openclawHealthWarnings} />

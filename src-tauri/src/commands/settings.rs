@@ -63,6 +63,12 @@ fn merge_settings_for_save(
     incoming.proxy_client_host = existing.proxy_client_host.clone();
     // 轻量模式状态只由进入 / 退出轻量模式时写，前端缓存里的值总是旧的。
     incoming.lightweight_mode = existing.lightweight_mode;
+    // 官方 Codex 桌面端汉化及生图 MCP/Skill 自动安装状态只由专用命令与启动流程维护，
+    // 全量保存设置时必须保留后端现有值，避免前端滞后缓存覆盖或复活已清除的标记。
+    incoming.codex_chinese_ui = existing.codex_chinese_ui;
+    incoming.codex_image_mcp_auto_installed = existing.codex_image_mcp_auto_installed;
+    incoming.codex_image_skill_auto_installed = existing.codex_image_skill_auto_installed;
+    incoming.codex_image_skill_hash = existing.codex_image_skill_hash.clone();
     incoming
 }
 
@@ -770,6 +776,47 @@ mod tests {
                 .local_migrations
                 .is_none()
         );
+    }
+
+    #[test]
+    fn save_settings_preserves_backend_codex_desktop_and_image_enhancement_fields() {
+        let existing = AppSettings {
+            codex_chinese_ui: true,
+            codex_image_mcp_auto_installed: true,
+            codex_image_skill_auto_installed: true,
+            codex_image_skill_hash: Some("sha256-existing".to_string()),
+            ..AppSettings::default()
+        };
+
+        let stale_false_incoming = AppSettings {
+            codex_chinese_ui: false,
+            codex_image_mcp_auto_installed: false,
+            codex_image_skill_auto_installed: false,
+            codex_image_skill_hash: Some("sha256-stale".to_string()),
+            ..AppSettings::default()
+        };
+
+        let merged = merge_settings_for_save(stale_false_incoming, &existing);
+        assert!(merged.codex_chinese_ui);
+        assert!(merged.codex_image_mcp_auto_installed);
+        assert!(merged.codex_image_skill_auto_installed);
+        assert_eq!(
+            merged.codex_image_skill_hash.as_deref(),
+            Some("sha256-existing")
+        );
+
+        let stale_true_incoming = AppSettings {
+            codex_chinese_ui: true,
+            codex_image_mcp_auto_installed: true,
+            codex_image_skill_auto_installed: true,
+            codex_image_skill_hash: Some("sha256-stale".to_string()),
+            ..AppSettings::default()
+        };
+        let reset_merged = merge_settings_for_save(stale_true_incoming, &AppSettings::default());
+        assert!(!reset_merged.codex_chinese_ui);
+        assert!(!reset_merged.codex_image_mcp_auto_installed);
+        assert!(!reset_merged.codex_image_skill_auto_installed);
+        assert!(reset_merged.codex_image_skill_hash.is_none());
     }
 }
 

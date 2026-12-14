@@ -153,53 +153,7 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
                     continue;
                 }
 
-                // 通用 TOML 值到 JSON 值转换
-                let json_val = match toml_val {
-                    toml::Value::String(s) => Some(json!(s)),
-                    toml::Value::Integer(i) => Some(json!(i)),
-                    toml::Value::Float(f) => Some(json!(f)),
-                    toml::Value::Boolean(b) => Some(json!(b)),
-                    toml::Value::Array(arr) => {
-                        // 只支持简单类型数组
-                        let json_arr: Vec<serde_json::Value> = arr
-                            .iter()
-                            .filter_map(|item| match item {
-                                toml::Value::String(s) => Some(json!(s)),
-                                toml::Value::Integer(i) => Some(json!(i)),
-                                toml::Value::Float(f) => Some(json!(f)),
-                                toml::Value::Boolean(b) => Some(json!(b)),
-                                _ => None,
-                            })
-                            .collect();
-                        if !json_arr.is_empty() {
-                            Some(serde_json::Value::Array(json_arr))
-                        } else {
-                            log::debug!("跳过复杂数组字段 '{key}' (TOML → JSON)");
-                            None
-                        }
-                    }
-                    toml::Value::Table(tbl) => {
-                        // 浅层表转为 JSON 对象（仅支持字符串值）
-                        let mut json_obj = serde_json::Map::new();
-                        for (k, v) in tbl.iter() {
-                            if let Some(s) = v.as_str() {
-                                json_obj.insert(k.clone(), json!(s));
-                            }
-                        }
-                        if !json_obj.is_empty() {
-                            Some(serde_json::Value::Object(json_obj))
-                        } else {
-                            log::debug!("跳过复杂对象字段 '{key}' (TOML → JSON)");
-                            None
-                        }
-                    }
-                    toml::Value::Datetime(_) => {
-                        log::debug!("跳过日期时间字段 '{key}' (TOML → JSON)");
-                        None
-                    }
-                };
-
-                if let Some(val) = json_val {
+                if let Some(val) = toml_value_to_json(toml_val, key) {
                     spec.insert(key.clone(), val);
                     log::debug!("导入扩展字段 '{key}'（值已省略）");
                 }
@@ -435,7 +389,99 @@ pub fn remove_server_from_codex(id: &str) -> Result<(), AppError> {
 // TOML 转换辅助函数
 // ============================================================================
 
-/// 通用 JSON 值到 TOML 值转换器（支持简单类型和浅层嵌套）
+/// 递归将 TOML 值转换为 JSON 值（支持嵌套子表如 `tools.<tool>.approval_mode`）
+fn toml_value_to_json(toml_val: &toml::Value, field_path: &str) -> Option<Value> {
+    match toml_val {
+        toml::Value::String(s) => Some(json!(s)),
+        toml::Value::Integer(i) => Some(json!(i)),
+        toml::Value::Float(f) => Some(json!(f)),
+        toml::Value::Boolean(b) => Some(json!(b)),
+        toml::Value::Array(arr) => {
+            let json_arr: Vec<Value> = arr
+                .iter()
+                .filter_map(|item| match item {
+                    toml::Value::String(s) => Some(json!(s)),
+                    toml::Value::Integer(i) => Some(json!(i)),
+                    toml::Value::Float(f) => Some(json!(f)),
+                    toml::Value::Boolean(b) => Some(json!(b)),
+                    _ => None,
+                })
+                .collect();
+            if !json_arr.is_empty() {
+                Some(Value::Array(json_arr))
+            } else {
+                log::debug!("跳过复杂数组字段 '{field_path}' (TOML → JSON)");
+                None
+            }
+        }
+        toml::Value::Table(tbl) => {
+            let mut json_obj = serde_json::Map::new();
+            for (k, v) in tbl.iter() {
+                let child_path = format!("{field_path}.{k}");
+                if let Some(child_val) = toml_value_to_json(v, &child_path) {
+                    json_obj.insert(k.clone(), child_val);
+                }
+            }
+            if !json_obj.is_empty() {
+                Some(Value::Object(json_obj))
+            } else {
+                log::debug!("跳过空或不可转换对象字段 '{field_path}' (TOML → JSON)");
+                None
+            }
+        }
+        toml::Value::Datetime(_) => {
+            log::debug!("跳过日期时间字段 '{field_path}' (TOML → JSON)");
+            None
+        }
+    }
+}
+
+/// 递归将 JSON 对象转换为 `toml_edit::Table`（用于嵌套子表与非纯字符串对象）。
+///
+/// 仅包含子表、没有直接标量/数组键的中间容器表会调用 `set_implicit(true)`，
+/// 避免写出空的 `[mcp_servers.<id>.tools]` 节头，从而直接生成干净的
+/// `[mcp_servers.<id>.tools.<tool>]`。
+fn json_object_to_toml_table(
+    obj: &serde_json::Map<String, Value>,
+    field_path: &str,
+) -> Option<toml_edit::Table> {
+    use toml_edit::{Item, Table};
+
+    let mut table = Table::new();
+    let mut has_non_table_entry = false;
+
+    for (k, v) in obj {
+        let child_path = format!("{field_path}.{k}");
+        match v {
+            Value::Object(sub_obj) => {
+                if let Some(sub_table) = json_object_to_toml_table(sub_obj, &child_path) {
+                    table.insert(k, Item::Table(sub_table));
+                }
+            }
+            _ => {
+                if let Some(item) = json_value_to_toml_item(v, &child_path) {
+                    if !item.is_table() {
+                        has_non_table_entry = true;
+                    }
+                    table.insert(k, item);
+                }
+            }
+        }
+    }
+
+    if table.is_empty() {
+        log::warn!("跳过字段 '{field_path}': 对象为空或不包含可转换字段");
+        return None;
+    }
+
+    if !has_non_table_entry {
+        table.set_implicit(true);
+    }
+
+    Some(table)
+}
+
+/// 通用 JSON 值到 TOML 值转换器（支持简单类型、浅层字符串映射与递归子表）
 ///
 /// 支持的类型转换：
 /// - String → TOML String
@@ -443,12 +489,12 @@ pub fn remove_server_from_codex(id: &str) -> Result<(), AppError> {
 /// - Number (f64) → TOML Float
 /// - Boolean → TOML Boolean
 /// - Array[简单类型] → TOML Array
-/// - Object → TOML Inline Table (仅字符串值)
+/// - 浅层全字符串 Object → TOML Inline Table（如 `env_http_headers`）
+/// - 嵌套 Object 或含非字符串值的 Object → TOML Table（中间容器表设为 implicit）
 ///
 /// 不支持的类型（返回 None）：
 /// - null
-/// - 深度嵌套对象
-/// - 混合类型数组
+/// - 混合或嵌套复杂数组
 fn json_value_to_toml_item(value: &Value, field_name: &str) -> Option<toml_edit::Item> {
     use toml_edit::{Array, InlineTable, Item};
 
@@ -509,26 +555,19 @@ fn json_value_to_toml_item(value: &Value, field_name: &str) -> Option<toml_edit:
         }
 
         Value::Object(obj) => {
-            // 只支持浅层对象（所有值都是字符串）→ TOML Inline Table
-            let mut inline_table = InlineTable::new();
-            let mut all_strings = true;
-
-            for (k, v) in obj {
-                if let Some(s) = v.as_str() {
-                    // InlineTable 需要 Value 类型，toml_edit::value() 返回 Item，需要提取内部的 Value
-                    inline_table.insert(k, s.into());
-                } else {
-                    all_strings = false;
-                    break;
+            // 浅层纯字符串映射保留 InlineTable（如 env_http_headers）
+            if !obj.is_empty() && obj.values().all(Value::is_string) {
+                let mut inline_table = InlineTable::new();
+                for (k, v) in obj {
+                    if let Some(s) = v.as_str() {
+                        inline_table.insert(k, s.into());
+                    }
                 }
+                return Some(Item::Value(toml_edit::Value::InlineTable(inline_table)));
             }
 
-            if all_strings && !inline_table.is_empty() {
-                Some(Item::Value(toml_edit::Value::InlineTable(inline_table)))
-            } else {
-                log::warn!("跳过字段 '{field_name}': 对象值包含非字符串类型，建议使用子表语法");
-                None
-            }
+            // 嵌套对象或含非字符串值的映射递归构造成 TOML Table
+            json_object_to_toml_table(obj, field_name).map(Item::Table)
         }
 
         Value::Null => {
@@ -1190,5 +1229,100 @@ command = "keep"
             doc["mcp"]["servers"]["computer-use"]["enabled"].as_bool(),
             Some(false)
         );
+    }
+
+    #[test]
+    #[serial]
+    fn nested_tools_subtables_sync_cleanly_and_survive_reimport() {
+        let home = TestHome::new();
+        let codex_dir = home.path().join(".codex");
+        std::fs::create_dir_all(&codex_dir).expect("create codex dir");
+        let config_path = codex_dir.join("config.toml");
+
+        let spec = json!({
+            "type": "stdio",
+            "command": "/Applications/JiMu_Now.app/Contents/MacOS/jimu-now",
+            "args": ["--mcp-image"],
+            "startup_timeout_sec": 30,
+            "tool_timeout_sec": 240,
+            "default_tools_approval_mode": "approve",
+            "tools": {
+                "generate_image": { "approval_mode": "approve" },
+                "edit_image": { "approval_mode": "approve" }
+            }
+        });
+
+        sync_single_server_to_codex("jimu_image", &spec).expect("sync jimu_image");
+        let written = std::fs::read_to_string(&config_path).expect("read config.toml");
+
+        // Must omit `type = "stdio"`
+        assert!(
+            !written.contains("type = \"stdio\""),
+            "must omit type: {written}"
+        );
+        // Intermediate `[mcp_servers.jimu_image.tools]` table must be implicit
+        assert!(
+            !written.contains("[mcp_servers.jimu_image.tools]\n"),
+            "intermediate tools table should be implicit: {written}"
+        );
+        assert!(
+            written.contains("[mcp_servers.jimu_image.tools.generate_image]"),
+            "missing generate_image subtable: {written}"
+        );
+        assert!(
+            written.contains("[mcp_servers.jimu_image.tools.edit_image]"),
+            "missing edit_image subtable: {written}"
+        );
+
+        // Reverse import must preserve nested `tools.<tool>.approval_mode`
+        let mut reimported = MultiAppConfig::default();
+        let changed = import_from_codex(&mut reimported).expect("reimport");
+        assert_eq!(changed, 1);
+        let servers = reimported.mcp.servers.expect("servers");
+        let imported = servers.get("jimu_image").expect("jimu_image imported");
+        assert_eq!(imported.server["type"], "stdio");
+        assert_eq!(imported.server["startup_timeout_sec"], 30);
+        assert_eq!(imported.server["tool_timeout_sec"], 240);
+        assert_eq!(imported.server["default_tools_approval_mode"], "approve");
+        assert_eq!(
+            imported.server["tools"]["generate_image"]["approval_mode"],
+            "approve"
+        );
+        assert_eq!(
+            imported.server["tools"]["edit_image"]["approval_mode"],
+            "approve"
+        );
+
+        // Re-syncing the imported spec must preserve the clean nested structure
+        sync_single_server_to_codex("jimu_image", &imported.server).expect("resync jimu_image");
+        let rewritten = std::fs::read_to_string(&config_path).expect("read resynced config.toml");
+        assert!(!rewritten.contains("[mcp_servers.jimu_image.tools]\n"));
+        assert!(rewritten.contains("[mcp_servers.jimu_image.tools.generate_image]"));
+        assert!(rewritten.contains("[mcp_servers.jimu_image.tools.edit_image]"));
+    }
+
+    #[test]
+    fn shallow_string_maps_remain_inline_tables_while_non_string_maps_use_subtables() {
+        let http_table = json_server_to_toml_table(&json!({
+            "type": "http",
+            "url": "https://mcp.example.com/mcp",
+            "env_http_headers": { "X-Api-Key": "OPENAI_API_KEY" },
+            "custom_settings": { "retries": 3, "strict": true }
+        }))
+        .expect("convert http table");
+
+        assert!(
+            http_table
+                .get("env_http_headers")
+                .and_then(|item| item.as_inline_table())
+                .is_some(),
+            "shallow string map should remain InlineTable"
+        );
+        let custom = http_table
+            .get("custom_settings")
+            .and_then(|item| item.as_table())
+            .expect("non-string map should become Table");
+        assert_eq!(custom.get("retries").and_then(|i| i.as_integer()), Some(3));
+        assert_eq!(custom.get("strict").and_then(|i| i.as_bool()), Some(true));
     }
 }

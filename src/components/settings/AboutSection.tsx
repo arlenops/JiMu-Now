@@ -236,7 +236,7 @@ export function AboutSection({
           src={appLogo}
           alt=""
           draggable={false}
-          className="h-10 w-10 shrink-0 rounded-lg p-0.5"
+          className="h-10 w-10 shrink-0 rounded-[10px]"
         />
         <div className="min-w-0 flex-1">
           <div className="text-title text-fg-1">JiMu_Now</div>

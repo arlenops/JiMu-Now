@@ -46,6 +46,7 @@ pub mod live;
 mod macos_tray_window;
 mod mcode_config;
 mod mcp;
+pub mod mcp_image;
 pub mod mode;
 mod model_capabilities;
 mod omp_config;
@@ -1471,6 +1472,19 @@ pub fn run() {
                 // 定下各应用的直连 / 代理模式（处理旧版遗留的接管状态），再把代理模式的
                 // 应用接上。要排在通用配置片段的自动提取之后：它读的是直连的 live。
                 crate::mode::controller::startup(&state).await;
+                // 首次自动注册 Codex 生图 MCP/Skill，升级自愈命令路径与内置 Skill 文件
+                {
+                    let state_for_image = state.inner().clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        if let Err(e) =
+                            crate::services::codex_image_mcp::ensure_codex_image_enhancements_on_startup(
+                                &state_for_image,
+                            )
+                        {
+                            log::warn!("Codex 生图增强启动检查失败: {e}");
+                        }
+                    });
+                }
                 // #8268 测试版给 agy 装过包装脚本、改过 shell 启动文件，撤掉带标记的部分。
                 if let Err(e) =
                     crate::services::provider::agy_direct::migrate_legacy_launcher(&state.db)
@@ -2044,6 +2058,14 @@ pub fn run() {
             commands::jimu_account_logout,
             commands::jimu_account_create_key,
             commands::jimu_account_upsert_provider,
+            // 官方 Codex 桌面端控制与客户端增强
+            commands::get_codex_desktop_status,
+            commands::launch_codex_desktop,
+            commands::restart_codex_desktop,
+            commands::stop_codex_desktop,
+            commands::set_codex_chinese_ui_enabled,
+            commands::get_codex_image_enhancement_status,
+            commands::set_codex_image_enhancement_enabled,
             // Copilot OAuth commands (multi-account support)
             commands::copilot_get_models,
             commands::copilot_get_models_for_account,

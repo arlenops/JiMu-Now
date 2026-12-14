@@ -13,6 +13,11 @@ export { sessionsApi } from "./sessions";
 export * as authApi from "./auth";
 export * as copilotApi from "./copilot";
 export { jimuAccountApi } from "./jimuAccount";
+export { codexDesktopApi } from "./codexDesktop";
+export type {
+  CodexDesktopStatus,
+  CodexImageEnhancementStatus,
+} from "./codexDesktop";
 export type {
   JimuAccountStatus,
   JimuApiKeySummary,

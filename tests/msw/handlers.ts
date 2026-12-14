@@ -694,4 +694,90 @@ export const handlers = [
       domain: null,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_codex_desktop_status`, () =>
+    success({
+      installed: true,
+      running: false,
+      appPath: "/Applications/ChatGPT.app",
+      cdpPort: null,
+      chineseUiEnabled: false,
+      chineseAppliedInSession: false,
+      lastError: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/launch_codex_desktop`, () =>
+    success({
+      installed: true,
+      running: true,
+      appPath: "/Applications/ChatGPT.app",
+      cdpPort: 9222,
+      chineseUiEnabled: false,
+      chineseAppliedInSession: false,
+      lastError: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/restart_codex_desktop`, () =>
+    success({
+      installed: true,
+      running: true,
+      appPath: "/Applications/ChatGPT.app",
+      cdpPort: 9222,
+      chineseUiEnabled: false,
+      chineseAppliedInSession: false,
+      lastError: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/stop_codex_desktop`, () =>
+    success({
+      installed: true,
+      running: false,
+      appPath: "/Applications/ChatGPT.app",
+      cdpPort: null,
+      chineseUiEnabled: false,
+      chineseAppliedInSession: false,
+      lastError: null,
+    }),
+  ),
+  http.post(
+    `${TAURI_ENDPOINT}/set_codex_chinese_ui_enabled`,
+    async ({ request }) => {
+      const { enabled } = await withJson<{ enabled: boolean }>(request);
+      return success({
+        installed: true,
+        running: false,
+        appPath: "/Applications/ChatGPT.app",
+        cdpPort: null,
+        chineseUiEnabled: Boolean(enabled),
+        chineseAppliedInSession: false,
+        lastError: null,
+      });
+    },
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_codex_image_enhancement_status`, () =>
+    success({
+      enabled: false,
+      mcpEnabled: false,
+      mcpRegistered: false,
+      skillEnabled: false,
+      skillInstalled: false,
+      serverId: "jimu_image",
+      skillDirectory: "jimu-image-gen",
+    }),
+  ),
+  http.post(
+    `${TAURI_ENDPOINT}/set_codex_image_enhancement_enabled`,
+    async ({ request }) => {
+      const { enabled } = await withJson<{ enabled: boolean }>(request);
+      const on = Boolean(enabled);
+      return success({
+        enabled: on,
+        mcpEnabled: on,
+        mcpRegistered: on,
+        skillEnabled: on,
+        skillInstalled: on,
+        serverId: "jimu_image",
+        skillDirectory: "jimu-image-gen",
+      });
+    },
+  ),
 ];

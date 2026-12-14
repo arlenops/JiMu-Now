@@ -48,6 +48,7 @@ import {
   CodexModelsDialog,
   useCodexFetchedModels,
 } from "@/components/providers/CodexInlineModelList";
+import { CodexEnhancementsSection } from "@/components/providers/CodexEnhancementsSection";
 
 const JIMU_SITE_URL = "https://api.jimu88.com";
 const OPENAI_OFFICIAL_URL = "https://chatgpt.com/codex";
@@ -138,11 +139,9 @@ export function CodexDualWorkbench({
 }: CodexDualWorkbenchProps) {
   const queryClient = useQueryClient();
   const { moneyShort } = useMoneyFormat();
-  const { data: todaySummary } = useUsageSummary(
-    TODAY_USAGE_RANGE,
-    undefined,
-    { refetchInterval: 60_000 },
-  );
+  const { data: todaySummary } = useUsageSummary(TODAY_USAGE_RANGE, undefined, {
+    refetchInterval: 60_000,
+  });
   const todayCost = parseFiniteNumber(todaySummary?.totalCost) ?? 0;
   const todayCostDisplay = moneyShort(todayCost);
 
@@ -167,7 +166,9 @@ export function CodexDualWorkbench({
 
   const activeDirectId =
     activeMode === "direct" ? (directId ?? currentProviderId) : null;
-  const isJimuActive = Boolean(jimuProvider && activeDirectId === jimuProvider.id);
+  const isJimuActive = Boolean(
+    jimuProvider && activeDirectId === jimuProvider.id,
+  );
   const isOfficialActive = Boolean(
     officialProvider && activeDirectId === officialProvider.id,
   );
@@ -569,7 +570,8 @@ export function CodexDualWorkbench({
                                   </span>
                                 )}
                                 {selectedKey.groupName &&
-                                  selectedKey.groupName !== selectedKey.name && (
+                                  selectedKey.groupName !==
+                                    selectedKey.name && (
                                     <span className="hidden max-w-[88px] shrink-0 truncate rounded-[6px] bg-subtle px-2 py-[1px] text-[11px] text-fg-3 xl:inline">
                                       {selectedKey.groupName}
                                     </span>
@@ -870,6 +872,8 @@ export function CodexDualWorkbench({
           </form>
         )}
       </section>
+
+      <CodexEnhancementsSection />
 
       {/* 其他线路分隔线 */}
       <div className="mt-1 flex items-center gap-2.5">
