@@ -82,6 +82,8 @@ export interface JimuAuthPanelProps {
   onOpenWebsite: (url: string) => void;
   onOpenModelsDialog: () => void;
   onAuthSuccess: (nextStatus?: JimuAccountStatus | null) => Promise<void>;
+  /** 嵌入到紧凑新版设置卡内时收窄左右边距以对齐卡片边界 */
+  embedded?: boolean;
 }
 
 export function JimuAuthPanel({
@@ -93,7 +95,9 @@ export function JimuAuthPanel({
   onOpenWebsite,
   onOpenModelsDialog,
   onAuthSuccess,
+  embedded = false,
 }: JimuAuthPanelProps) {
+  const padX = embedded ? "px-[18px]" : "px-6";
   const [authMode, setAuthMode] = useState<AuthMode>("login");
 
   // ── 登录状态 ──
@@ -292,7 +296,12 @@ export function JimuAuthPanel({
   );
 
   const renderModeBar = () => (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 px-6 pt-4">
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-4",
+        padX,
+      )}
+    >
       <div
         role="tablist"
         aria-label="JiMu 账号操作模式"
@@ -340,7 +349,7 @@ export function JimuAuthPanel({
       <div>
         {renderModeBar()}
         <form onSubmit={(e) => void handleLoginSubmit(e)}>
-          <div className="space-y-4 px-6 pb-5 pt-4">
+          <div className={cn("space-y-4 pb-5 pt-4", padX)}>
             {!requires2fa ? (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="space-y-1.5">
@@ -432,7 +441,12 @@ export function JimuAuthPanel({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 bg-muted/45 px-6 py-3.5">
+          <div
+            className={cn(
+              "flex flex-wrap items-center justify-between gap-3 border-t border-border/70 bg-muted/45 py-3.5",
+              padX,
+            )}
+          >
             <div className="flex flex-wrap items-center gap-4 text-[13px] text-fg-2">
               <button
                 type="button"
@@ -479,12 +493,14 @@ export function JimuAuthPanel({
       {renderModeBar()}
 
       {isLoadingSettings ? (
-        <div className="flex items-center gap-2 px-6 py-6 text-[13px] text-fg-2">
+        <div
+          className={cn("flex items-center gap-2 py-6 text-[13px] text-fg-2", padX)}
+        >
           <Loader2 className="h-4 w-4 animate-spin" />
           正在读取站点注册规则...
         </div>
       ) : publicSettingsError && !publicSettings ? (
-        <div className="space-y-3 px-6 py-5">
+        <div className={cn("space-y-3 py-5", padX)}>
           <p className="m-0 rounded-[10px] bg-danger-soft px-3 py-2 text-[13px] text-danger-text">
             {extractErrorMessage(publicSettingsError) || "读取站点注册规则失败"}
           </p>
@@ -517,7 +533,7 @@ export function JimuAuthPanel({
           </div>
         </div>
       ) : publicSettings && !publicSettings.registrationEnabled ? (
-        <div className="space-y-3 px-6 py-5">
+        <div className={cn("space-y-3 py-5", padX)}>
           <div className="flex items-center gap-2.5 rounded-[12px] border border-border bg-subtle p-3.5 text-[13px] text-fg-2">
             <AlertCircle className="h-4 w-4 shrink-0 text-fg-2" />
             <span>当前站点暂未开放新账号注册，请使用已有账号登录或联系管理员。</span>
@@ -533,7 +549,7 @@ export function JimuAuthPanel({
           </Button>
         </div>
       ) : publicSettings?.requiresCaptcha ? (
-        <div className="space-y-3 px-6 py-5">
+        <div className={cn("space-y-3 py-5", padX)}>
           <div className="flex items-start gap-2.5 rounded-[12px] border border-amber-200 bg-amber-50 p-3.5 text-[13px] text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
@@ -563,7 +579,7 @@ export function JimuAuthPanel({
         </div>
       ) : (
         <form noValidate onSubmit={(e) => void handleRegisterSubmit(e)}>
-          <div className="space-y-4 px-6 pb-5 pt-4">
+          <div className={cn("space-y-4 pb-5 pt-4", padX)}>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -744,7 +760,12 @@ export function JimuAuthPanel({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 bg-muted/45 px-6 py-3.5">
+          <div
+            className={cn(
+              "flex flex-wrap items-center justify-between gap-3 border-t border-border/70 bg-muted/45 py-3.5",
+              padX,
+            )}
+          >
             <div className="flex flex-wrap items-center gap-4 text-[13px] text-fg-2">
               <button
                 type="button"

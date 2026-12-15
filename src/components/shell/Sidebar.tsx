@@ -1,4 +1,4 @@
-import { useRef, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
@@ -6,16 +6,16 @@ import {
   ArrowLeft,
   BookOpen,
   ChartColumn,
+  ChevronDown,
   ChevronsLeft,
   ChevronsRight,
   Database,
   Folder,
   Globe,
-  History,
+  Home,
   Info,
   KeyRound,
-  Layers,
-  LayoutGrid,
+  MessageCircle,
   Puzzle,
   Route,
   Server,
@@ -24,7 +24,6 @@ import {
 } from "lucide-react";
 import type { AppId } from "@/lib/api";
 import type { VisibleApps } from "@/types";
-import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
 import type { GlobalPage, SettingsSection, View } from "@/lib/navigation";
 import { isAppPage } from "@/lib/navigation";
 import { SkillsIcon } from "@/components/BrandIcons";
@@ -41,13 +40,12 @@ import {
   resolveSidebarToday,
   type SidebarTodayItem,
 } from "@/components/usage/format";
-import { useSidebarStatus, type AppNavStatus } from "@/hooks/useSidebarStatus";
+import { useSidebarStatus } from "@/hooks/useSidebarStatus";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { DRAG_REGION_ATTR, DRAG_REGION_STYLE, isMac } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type { TourAnchor } from "@/components/OnboardingTour";
 import appLogo from "@/assets/icons/logo.png";
-import { APP_DISPLAY_NAME, AppGlyph } from "./AppGlyph";
 
 const NO_DRAG = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
 
@@ -64,6 +62,12 @@ interface SidebarProps {
   onExitSettings: () => void;
   /** 打开了「启动时检查应用更新」并且查到了新版本 */
   appsUpdateAvailable?: boolean;
+  /** 当前是否处于 Codex 路由模式子视图 */
+  isRoutingMode?: boolean;
+  /** 点击「首页」切回 Codex 直连首页 */
+  onSelectHome?: () => void;
+  /** 点击「路由模式」切入 Codex 路由视图 */
+  onSelectRouting?: () => void;
 }
 
 type DirectoryProps = SidebarProps & { collapsed: boolean };
@@ -131,17 +135,17 @@ function SidebarTopBar({
     </HoverTip>
   );
 
-  // macOS 展开：顶条只放红绿灯；下面一行放置较大品牌 logo + 名字，收起箭头放在这一行最右边
+  // macOS 展开：顶条只放红绿灯；下面一行放置品牌 logo + 名字，收起箭头放在这一行最右边
   if (!collapsed && isMac()) {
     return (
       <>
         <div
-          className="h-9 shrink-0"
+          className="h-8 shrink-0"
           {...DRAG_REGION_ATTR}
           style={DRAG_REGION_STYLE as React.CSSProperties}
         />
         <div
-          className="mb-2 flex h-10 shrink-0 items-center gap-2.5 pe-3 ps-4"
+          className="mb-3 flex h-9 shrink-0 items-center gap-[9px] pe-2.5 ps-4"
           {...DRAG_REGION_ATTR}
           style={DRAG_REGION_STYLE as React.CSSProperties}
         >
@@ -149,9 +153,9 @@ function SidebarTopBar({
             src={appLogo}
             alt=""
             draggable={false}
-            className="pointer-events-none h-7 w-7 shrink-0 rounded-[8px]"
+            className="pointer-events-none h-7 w-7 shrink-0 rounded-[7px]"
           />
-          <span className="pointer-events-none me-auto min-w-0 truncate text-[15px] font-bold tracking-[-0.01em] text-fg-1">
+          <span className="pointer-events-none me-auto min-w-0 truncate text-[14px] font-bold tracking-[-0.01em] text-fg-1">
             JiMu_Now
           </span>
           {toggleButton}
@@ -160,7 +164,7 @@ function SidebarTopBar({
     );
   }
 
-  // macOS 的红绿灯占着顶条左边约 70px：图标轨只有 72 宽，按钮挪到顶条下面一行
+  // macOS 的红绿灯占着顶条左边约 70px：图标轨只有 76-80 宽，按钮挪到顶条下面一行
   if (collapsed && isMac()) {
     return (
       <>
@@ -181,7 +185,7 @@ function SidebarTopBar({
     <div
       className={cn(
         "flex shrink-0 items-center gap-0.5",
-        collapsed ? "h-11 justify-center px-2" : "h-[52px] justify-end px-3.5",
+        collapsed ? "h-11 justify-center px-2" : "mb-1 h-[50px] justify-end px-2.5",
       )}
       {...DRAG_REGION_ATTR}
       style={DRAG_REGION_STYLE as React.CSSProperties}
@@ -189,14 +193,14 @@ function SidebarTopBar({
       {!collapsed && !isMac() && (
         // 左上角品牌（Windows / Linux）：图标 + 名字。macOS 左上角留给红绿灯，不放。
         // 图片不接收指针事件，拖它也是在拖窗口
-        <span className="pointer-events-none me-auto flex min-w-0 items-center gap-2.5 ps-1">
+        <span className="pointer-events-none me-auto flex min-w-0 items-center gap-[9px] ps-1.5">
           <img
             src={appLogo}
             alt=""
             draggable={false}
-            className="h-7 w-7 shrink-0 rounded-[8px]"
+            className="h-7 w-7 shrink-0 rounded-[7px]"
           />
-          <span className="truncate text-[15px] font-bold tracking-[-0.01em] text-fg-1">
+          <span className="truncate text-[14px] font-bold tracking-[-0.01em] text-fg-1">
             JiMu_Now
           </span>
         </span>
@@ -212,26 +216,23 @@ function MainDirectory({
   collapsed,
   activeApp,
   view,
-  visibleApps,
   onSelectApp,
   onSelectPage,
-  appsUpdateAvailable = false,
+  isRoutingMode = false,
+  onSelectHome,
+  onSelectRouting,
 }: DirectoryProps) {
   const { t, i18n } = useTranslation();
   const { moneyShort } = useMoneyFormat();
   const { data: settings } = useSettingsQuery();
   const { hasUpdate } = useUpdate();
   const {
-    appStatus,
     todayCost,
     todayTokens,
     todayRequests,
     todayHitRate,
     authNeedsAttention,
   } = useSidebarStatus();
-  const { orderedApps } = useAppDisplayOrder(settings, i18n?.language);
-  // 顺序跟应用页一致（已安装优先，再按拖动后的 appOrder）
-  const apps = orderedApps.filter((app) => visibleApps[app]);
   const onAppPage = isAppPage(view);
 
   // 选了的项里是 0 的不写（没配定价时金额总是 0）；命中率在今天还没有请求时不写；
@@ -265,36 +266,91 @@ function MainDirectory({
       : undefined;
   const todayTrailing = todayValues.length > 0 ? todayValues : undefined;
 
-  const globals: {
-    page: GlobalPage;
+  const isGlobalSelected = (page: GlobalPage) =>
+    view === page || (page === "skills" && view === "skillsDiscovery");
+
+  const homeSelected = onAppPage && !isRoutingMode;
+  const routingSelected = onAppPage && Boolean(isRoutingMode);
+
+  const moreItems: {
+    key: string;
     label: string;
     icon: IconComponent;
-    trailing?: string | string[];
-    trailingLabel?: string;
+    selected: boolean;
     alert?: string;
+    tourAnchor?: TourAnchor;
+    onClick: () => void;
   }[] = [
-    { page: "mcp", label: "MCP", icon: Server },
-    { page: "skills", label: t("nav.skills"), icon: SkillsIcon },
-    { page: "plugins", label: t("nav.plugins"), icon: Puzzle },
-    { page: "prompts", label: t("nav.prompts"), icon: BookOpen },
-    { page: "sessions", label: t("nav.sessions"), icon: History },
     {
-      page: "auth",
-      label: t("nav.auth"),
-      icon: KeyRound,
-      alert: authNeedsAttention ? t("nav.authNeedsReauth") : undefined,
+      key: "mcp",
+      label: "MCP",
+      icon: Server,
+      selected: isGlobalSelected("mcp"),
+      tourAnchor: "nav-mcp",
+      onClick: () => onSelectPage("mcp"),
     },
     {
-      page: "usage",
-      label: t("nav.usage"),
-      icon: ChartColumn,
-      trailing: todayTrailing,
-      trailingLabel: todayText,
+      key: "skills",
+      label: t("nav.skills"),
+      icon: SkillsIcon,
+      selected: isGlobalSelected("skills"),
+      tourAnchor: "nav-skills",
+      onClick: () => onSelectPage("skills"),
+    },
+    {
+      key: "plugins",
+      label: t("nav.plugins"),
+      icon: Puzzle,
+      selected: isGlobalSelected("plugins"),
+      tourAnchor: "nav-plugins",
+      onClick: () => onSelectPage("plugins"),
+    },
+    {
+      key: "prompts",
+      label: t("nav.prompts"),
+      icon: BookOpen,
+      selected: isGlobalSelected("prompts"),
+      tourAnchor: "nav-prompts",
+      onClick: () => onSelectPage("prompts"),
+    },
+    {
+      key: "auth",
+      label: t("nav.auth"),
+      icon: KeyRound,
+      selected: isGlobalSelected("auth"),
+      alert: authNeedsAttention ? t("nav.authNeedsReauth") : undefined,
+      tourAnchor: "nav-auth",
+      onClick: () => onSelectPage("auth"),
+    },
+    {
+      key: "routingMode",
+      label: t("nav.routingMode", { defaultValue: "路由模式" }),
+      icon: Route,
+      selected: routingSelected,
+      onClick: () =>
+        onSelectRouting ? onSelectRouting() : onSelectApp(activeApp),
     },
   ];
 
-  const isGlobalSelected = (page: GlobalPage) =>
-    view === page || (page === "skills" && view === "skillsDiscovery");
+  const isMoreItemActive = moreItems.some((item) => item.selected);
+  const [moreOpen, setMoreOpen] = useState(isMoreItemActive);
+  useEffect(() => {
+    if (isMoreItemActive) {
+      setMoreOpen(true);
+    }
+  }, [isMoreItemActive]);
+
+  const homeLabel = t("nav.home", { defaultValue: "首页" });
+  const sessionsLabel = t("nav.sessionsRecord", { defaultValue: "会话记录" });
+  const moreLabel = t("nav.moreFeatures", { defaultValue: "更多功能" });
+
+  const handleHomeClick = () => {
+    if (onSelectHome) {
+      onSelectHome();
+    } else {
+      onSelectApp(activeApp);
+    }
+  };
 
   return (
     <>
@@ -302,81 +358,107 @@ function MainDirectory({
         className={cn(
           "flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden",
           // 图标轨只有 52–80 宽，放不下滚动条
-          collapsed ? "pb-2 pt-0.5 no-scrollbar" : "gap-6 px-3.5 pb-4 pt-2",
+          collapsed ? "gap-0.5 pb-2 pt-0.5 no-scrollbar" : "gap-1 px-2.5 pb-3",
         )}
       >
-        <div>
-          {!collapsed && (
-            <div className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-[0.06em] text-fg-3">
-              工具
-            </div>
-          )}
-          <div
-            role="group"
-            aria-label={t("nav.appsGroup")}
-            data-tour="apps"
-            className="flex shrink-0 flex-col gap-0.5"
-          >
-            {apps.map((app) => (
-              <AppNavItem
-                key={app}
-                app={app}
-                collapsed={collapsed}
-                selected={onAppPage && activeApp === app}
-                status={appStatus(app)}
-                onSelect={() => onSelectApp(app)}
-              />
-            ))}
-          </div>
+        <div
+          role="group"
+          aria-label={t("nav.mainLabel")}
+          className="flex shrink-0 flex-col gap-1"
+        >
+          <NavItem
+            collapsed={collapsed}
+            selected={homeSelected}
+            icon={Home}
+            label={homeLabel}
+            tourAnchor="apps"
+            onClick={handleHomeClick}
+          />
+          <NavItem
+            collapsed={collapsed}
+            selected={isGlobalSelected("usage")}
+            icon={ChartColumn}
+            label={t("nav.usage")}
+            trailing={todayTrailing}
+            trailingLabel={todayText}
+            tourAnchor="nav-usage"
+            onClick={() => onSelectPage("usage")}
+          />
+          <NavItem
+            collapsed={collapsed}
+            selected={isGlobalSelected("sessions")}
+            icon={MessageCircle}
+            label={sessionsLabel}
+            tourAnchor="nav-sessions"
+            onClick={() => onSelectPage("sessions")}
+          />
         </div>
 
-        {collapsed && (
-          <div className="mx-auto my-1.5 h-px w-rail-item shrink-0 bg-border" />
+        {collapsed ? (
+          <>
+            <div className="mx-auto my-1.5 h-px w-rail-item shrink-0 bg-border" />
+            <div className="flex shrink-0 flex-col gap-0.5">
+              {moreItems.map((item) => (
+                <NavItem
+                  key={item.key}
+                  collapsed
+                  selected={item.selected}
+                  icon={item.icon}
+                  label={item.label}
+                  alert={item.alert}
+                  tourAnchor={item.tourAnchor}
+                  onClick={item.onClick}
+                />
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((open) => !open)}
+              className="mt-3 flex h-[34px] shrink-0 items-center gap-[9px] rounded-[9px] px-2.5 text-start text-[12.5px] font-medium text-fg-3 transition-colors hover:bg-subtle hover:text-fg-2"
+            >
+              <span className="min-w-0 flex-1 truncate">{moreLabel}</span>
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  "h-3.5 w-3.5 shrink-0 transition-transform duration-150",
+                  moreOpen && "rotate-180",
+                )}
+                strokeWidth={2}
+              />
+            </button>
+            {moreOpen && (
+              <div
+                role="group"
+                aria-label={moreLabel}
+                className="flex shrink-0 flex-col gap-0.5"
+              >
+                {moreItems.map((item) => (
+                  <NavItem
+                    key={item.key}
+                    collapsed={false}
+                    subItem
+                    selected={item.selected}
+                    icon={item.icon}
+                    label={item.label}
+                    alert={item.alert}
+                    tourAnchor={item.tourAnchor}
+                    onClick={item.onClick}
+                  />
+                ))}
+              </div>
+            )}
+          </>
         )}
-
-        <div>
-          {!collapsed && (
-            <div className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-[0.06em] text-fg-3">
-              扩展
-            </div>
-          )}
-          <div className="flex shrink-0 flex-col gap-0.5">
-            {globals.map((item) => (
-              <NavItem
-                key={item.page}
-                collapsed={collapsed}
-                selected={isGlobalSelected(item.page)}
-                icon={item.icon}
-                label={item.label}
-                trailing={item.trailing}
-                trailingLabel={item.trailingLabel}
-                alert={item.alert}
-                tourAnchor={`nav-${item.page}` as TourAnchor}
-                onClick={() => onSelectPage(item.page)}
-              />
-            ))}
-          </div>
-        </div>
       </div>
 
       {collapsed ? (
         <>
           <div className="mx-auto my-1.5 h-px w-rail-item shrink-0 bg-border" />
           <div className="flex shrink-0 flex-col pb-2">
-            <NavItem
-              collapsed={collapsed}
-              selected={view === "apps"}
-              icon={LayoutGrid}
-              label={t("nav.apps")}
-              title={
-                appsUpdateAvailable
-                  ? t("nav.appsHasUpdate")
-                  : t("nav.appsTitle")
-              }
-              dot={appsUpdateAvailable}
-              tourAnchor="nav-apps"
-              onClick={() => onSelectPage("apps")}
-            />
             <NavItem
               collapsed={collapsed}
               selected={false}
@@ -391,166 +473,21 @@ function MainDirectory({
           </div>
         </>
       ) : (
-        <div className="mt-auto shrink-0 px-3.5 pb-3">
-          <div className="flex gap-1 border-t border-border pt-3">
-            <NavItem
-              collapsed={false}
-              compact
-              selected={view === "apps"}
-              icon={LayoutGrid}
-              label={t("nav.apps")}
-              title={
-                appsUpdateAvailable
-                  ? t("nav.appsHasUpdate")
-                  : t("nav.appsTitle")
-              }
-              dot={appsUpdateAvailable}
-              tourAnchor="nav-apps"
-              onClick={() => onSelectPage("apps")}
-            />
-            <NavItem
-              collapsed={false}
-              compact
-              selected={false}
-              icon={Settings}
-              label={t("nav.settings")}
-              title={hasUpdate ? t("nav.settingsHasUpdate") : t("nav.settings")}
-              dot={hasUpdate}
-              dotTone="success"
-              tourAnchor="nav-settings"
-              onClick={() => onSelectPage("settings")}
-            />
-          </div>
+        <div className="mt-auto shrink-0 px-2.5 pb-4 pt-1">
+          <NavItem
+            collapsed={false}
+            selected={false}
+            icon={Settings}
+            label={t("nav.settings")}
+            title={hasUpdate ? t("nav.settingsHasUpdate") : undefined}
+            dot={hasUpdate}
+            dotTone="success"
+            tourAnchor="nav-settings"
+            onClick={() => onSelectPage("settings")}
+          />
         </div>
       )}
     </>
-  );
-}
-
-function modeTag(
-  status: AppNavStatus,
-  t: (key: string) => string,
-): { label: string; className: string } | null {
-  if (status.mode === "route") {
-    return {
-      label: t("nav.mode.route"),
-      className: "bg-route-soft text-route-text",
-    };
-  }
-  if (status.mode === "stack") {
-    return {
-      label: t("nav.mode.stack"),
-      className: "bg-stack-soft text-stack-text",
-    };
-  }
-  return null;
-}
-
-function AppNavItem({
-  app,
-  collapsed,
-  selected,
-  status,
-  onSelect,
-}: {
-  app: AppId;
-  collapsed: boolean;
-  selected: boolean;
-  status: AppNavStatus;
-  onSelect: () => void;
-}) {
-  const { t } = useTranslation();
-  const name = APP_DISPLAY_NAME[app];
-  const tag = modeTag(status, t);
-  const modeName =
-    status.mode === "route"
-      ? t("nav.mode.route")
-      : status.mode === "stack"
-        ? t("nav.mode.stack")
-        : null;
-  const tip = status.alert
-    ? `${name} · ${t("nav.needsAttention")}`
-    : modeName
-      ? `${name} · ${modeName}`
-      : name;
-  const badgeBg = selected ? "bg-surface" : "bg-sidebar";
-
-  if (collapsed) {
-    const collapsedBadgeBg = selected ? "bg-selected" : "bg-sidebar";
-    const marker = status.alert
-      ? { className: "bg-danger text-action-fg", icon: AlertGlyph }
-      : status.mode === "stack"
-        ? { className: "bg-stack-solid text-stack-on", icon: Layers }
-        : status.mode === "route"
-          ? { className: "bg-route-solid text-route-on", icon: Route }
-          : null;
-    return (
-      <HoverTip content={tip} side="right" disableHoverableContent>
-        <button
-          type="button"
-          onClick={onSelect}
-          aria-label={tip}
-          aria-current={selected ? "page" : undefined}
-          className={cn(
-            "mx-auto flex h-8 w-rail-item shrink-0 items-center justify-center rounded-control transition-colors hover:bg-subtle",
-            selected && "bg-selected hover:bg-selected",
-          )}
-        >
-          <span className="relative flex">
-            <AppGlyph app={app} size={20} badgeClassName={collapsedBadgeBg} />
-            {marker && (
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "absolute -end-[7px] -top-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full border-2",
-                  selected ? "border-selected" : "border-sidebar",
-                  marker.className,
-                )}
-              >
-                <marker.icon className="h-2 w-2" strokeWidth={3} />
-              </span>
-            )}
-          </span>
-        </button>
-      </HoverTip>
-    );
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-current={selected ? "page" : undefined}
-      className={cn(
-        "flex h-[38px] w-full shrink-0 items-center gap-2.5 rounded-[10px] border px-2.5 text-start text-[14px] transition-colors",
-        selected
-          ? "border-border bg-surface font-semibold text-fg-1 shadow-[0_1px_2px_rgba(24,24,27,0.05)]"
-          : "border-transparent font-medium text-fg-2 hover:bg-subtle hover:text-fg-1",
-      )}
-    >
-      <AppGlyph app={app} size={16} badgeClassName={badgeBg} />
-      <span className="min-w-0 flex-1 truncate">{name}</span>
-      {status.alert ? (
-        <span
-          role="img"
-          aria-label={t("nav.needsAttention")}
-          className="h-1.5 w-1.5 shrink-0 rounded-full bg-danger"
-        />
-      ) : (
-        // 选中的应用不再显示模式标签：页头下面的模式行已经写明
-        tag &&
-        !selected && (
-          <span
-            className={cn(
-              "h-[18px] whitespace-nowrap rounded-full px-1.5 text-badge leading-[18px]",
-              tag.className,
-            )}
-          >
-            {tag.label}
-          </span>
-        )
-      )}
-    </button>
   );
 }
 
@@ -573,6 +510,7 @@ function AlertGlyph({ className }: { className?: string }) {
 function NavItem({
   collapsed,
   compact = false,
+  subItem = false,
   selected,
   icon: Icon,
   label,
@@ -589,6 +527,8 @@ function NavItem({
   collapsed: boolean;
   /** 底栏两格并排：宽度由父级平分 */
   compact?: boolean;
+  /** 折叠抽屉「更多功能」下的二级条目：左缩进 35px、高 32px，与效果稿一致 */
+  subItem?: boolean;
   selected: boolean;
   icon: IconComponent;
   label: string;
@@ -601,7 +541,7 @@ function NavItem({
   alert?: string;
   /** 圆点：有更新 */
   dot?: boolean;
-  /** 工具更新用中性色（很多人不想追新）；CC Switch 自己的更新用绿色，和工具更新分开 */
+  /** 工具更新用中性色（很多人不想追新）；JiMu_Now 自己的更新用绿色，和工具更新分开 */
   dotTone?: "neutral" | "success";
   /** 圆点放在行尾（设置目录里的「关于」），而不是图标角上 */
   endDot?: boolean;
@@ -710,16 +650,20 @@ function NavItem({
         aria-current={selected ? "page" : undefined}
         data-tour={tourAnchor}
         className={cn(
-          "flex h-9 shrink-0 items-center rounded-[10px] border text-[14px] transition-colors",
+          "flex shrink-0 items-center rounded-[9px] border text-[13.5px] transition-colors",
           compact
-            ? "min-w-0 flex-1 justify-center gap-2 px-2 text-center"
-            : "w-full gap-2.5 px-2.5 text-start",
+            ? "h-[34px] min-w-0 flex-1 justify-center gap-2 px-2 text-center"
+            : subItem
+              ? "h-8 w-full gap-2.5 pe-2.5 ps-[35px] text-start"
+              : "h-[34px] w-full gap-[9px] px-2.5 text-start",
           selected
-            ? "border-border bg-surface font-semibold text-fg-1 shadow-[0_1px_2px_rgba(24,24,27,0.05)]"
-            : "border-transparent font-normal text-fg-2 hover:bg-subtle hover:text-fg-1",
+            ? "border-border bg-surface font-semibold text-fg-1 shadow-[0_1px_2px_rgba(24,24,27,0.06)]"
+            : subItem
+              ? "border-transparent font-normal text-fg-2 hover:bg-subtle hover:text-fg-1"
+              : "border-transparent font-medium text-fg-2 hover:bg-subtle hover:text-fg-1",
         )}
       >
-        {glyph(18)}
+        {!subItem && glyph(18)}
         {compact ? (
           <span className="truncate">{label}</span>
         ) : (

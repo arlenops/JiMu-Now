@@ -1053,7 +1053,7 @@ describe("SwitchModePanel — pause the Codex official login", () => {
     mockMode("direct", "route");
     renderPanel("codex", { route: provider("route") });
 
-    await screen.findByRole("region", { name: "当前线路" });
+    await screen.findByRole("region", { name: "使用设置" });
     expect(screen.queryByText(PAUSED_TITLE)).not.toBeInTheDocument();
   });
 
@@ -1082,7 +1082,7 @@ describe("SwitchModePanel — pause the Codex official login", () => {
   it("hides the Stack tab for Codex in direct and route modes while keeping it available if already active", async () => {
     mockMode("direct", null, "route");
     const directView = renderPanel("codex", { route: provider("route") });
-    await screen.findByRole("region", { name: "当前线路" });
+    await screen.findByRole("region", { name: "使用设置" });
     expect(screen.getByRole("button", { name: /mode\.names\.direct/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /mode\.names\.route/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /mode\.names\.stack/ })).not.toBeInTheDocument();

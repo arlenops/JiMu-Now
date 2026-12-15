@@ -13,10 +13,12 @@ import { toast } from "@/lib/toast";
 import { invoke } from "@tauri-apps/api/core";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowLeft,
   ExternalLink,
   KeyRound,
   MoreHorizontal,
   Plus,
+  Route,
   Search,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -75,7 +77,14 @@ import {
   COPILOT_PROVIDER_ID_MAX,
   normalizeCopilotProviderId,
 } from "@/config/copilotConfig";
-import { isLinux, isMac, isWindows } from "@/lib/platform";
+import {
+  DRAG_REGION_ATTR,
+  DRAG_REGION_ENABLED,
+  DRAG_REGION_STYLE,
+  isLinux,
+  isMac,
+  isWindows,
+} from "@/lib/platform";
 import {
   APP_STORAGE_KEY,
   appPageBelongsTo,
@@ -137,12 +146,6 @@ import {
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
-import {
-  CodexDesktopHeaderActions,
-  CodexDesktopNotInstalledBanner,
-  CodexDesktopRestartBanner,
-  CodexDesktopStatusPill,
-} from "@/components/providers/CodexDesktopControls";
 import { CODEX_ONLY_VISIBLE_APPS } from "@/config/appConfig";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
 import { preloadOnIdle } from "@/lib/preloadOnIdle";
@@ -234,6 +237,8 @@ interface SyncStatusUpdatedPayload {
 
 type OpenClawConfigTab = "env" | "tools" | "agents";
 
+const NO_DRAG = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
+
 const getInitialApp = (): AppId => "codex";
 
 function App() {
@@ -282,6 +287,11 @@ function App() {
   const [providerModeView, setProviderModeView] = useState<{
     app: AppId;
     view: AppMode;
+  } | null>(null);
+  const codexModeNonceRef = useRef(0);
+  const [codexModeIntent, setCodexModeIntent] = useState<{
+    mode: AppMode;
+    nonce: number;
   } | null>(null);
   const [formModeView, setFormModeView] = useState<AppMode>();
   const handleProviderModeViewChange = useCallback(
@@ -1009,6 +1019,21 @@ function App() {
     setCurrentView("providers");
   };
 
+  const openCodexMode = (mode: Extract<AppMode, "direct" | "route">) => {
+    if (managementBusyRef.current) return;
+    if (confirmLeave(() => openCodexMode(mode))) return;
+    closeProviderPanels();
+    setActiveApp("codex");
+    localStorage.setItem(APP_STORAGE_KEY, "codex");
+    setProviderModeView({ app: "codex", view: mode });
+    codexModeNonceRef.current += 1;
+    setCodexModeIntent({ mode, nonce: codexModeNonceRef.current });
+    setCurrentView("providers");
+  };
+
+  const openCodexHome = () => openCodexMode("direct");
+  const openCodexRouting = () => openCodexMode("route");
+
   const openPage = (page: GlobalPage | "settings") => {
     if (page === "settings") {
       openSettings("general");
@@ -1543,9 +1568,7 @@ function App() {
         activeApp !== "codex"
       }
       titleExtra={
-        currentView === "providers" && activeApp === "codex" ? (
-          <CodexDesktopStatusPill />
-        ) : currentView === "providers" && modeAppId ? (
+        currentView === "providers" && modeAppId && activeApp !== "codex" ? (
           <div
             ref={setConnectionStatusSlot}
             className="ms-2 flex min-w-0 max-w-[280px] items-center"
@@ -1610,9 +1633,6 @@ function App() {
               <Plus className="h-4 w-4" />
               {t("provider.addProvider")}
             </Button>
-          )}
-          {currentView === "providers" && activeApp === "codex" && (
-            <CodexDesktopHeaderActions />
           )}
           {currentView === "hermesMemory" && (
             <Suspense fallback={null}>
@@ -1709,6 +1729,8 @@ function App() {
           }
           onNeedsRouteHandled={() => setTrayNeedsRoute(null)}
           onViewChange={handleProviderModeViewChange}
+          requestedView={activeApp === "codex" ? codexModeIntent : null}
+          hideDirectModeTabs={activeApp === "codex"}
           startupFailure={startupFailure}
           onDismissStartupFailure={() =>
             setStartupFailures((list) =>
@@ -1769,6 +1791,16 @@ function App() {
     );
   };
 
+  const isCodexRoutingView =
+    activeApp === "codex" &&
+    currentView === "providers" &&
+    providerModeView?.app === "codex" &&
+    providerModeView.view !== "direct";
+  const isCodexSimpleHome =
+    activeApp === "codex" &&
+    currentView === "providers" &&
+    !isCodexRoutingView;
+
   const renderAppPage = () => {
     const body = (() => {
       switch (currentView) {
@@ -1825,12 +1857,45 @@ function App() {
 
     return (
       <>
-        {renderAppPageHeader()}
-        {activeApp === "codex" && currentView === "providers" && (
-          <>
-            <CodexDesktopNotInstalledBanner />
-            <CodexDesktopRestartBanner />
-          </>
+        {isCodexSimpleHome ? (
+          useAppWindowControls ? (
+            <div
+              data-window-controls-strip
+              data-tauri-drag-region
+              style={DRAG_REGION_STYLE as React.CSSProperties}
+              className="flex h-9 shrink-0 items-center justify-end bg-[#FBFBFC] pe-3 pt-1 dark:bg-app"
+            >
+              <div className="flex items-center gap-1" style={NO_DRAG}>
+                <WindowControls />
+              </div>
+            </div>
+          ) : (
+            <div
+              {...(DRAG_REGION_ENABLED ? DRAG_REGION_ATTR : {})}
+              style={DRAG_REGION_STYLE as React.CSSProperties}
+              className="h-7 shrink-0 bg-[#FBFBFC] dark:bg-app"
+            />
+          )
+        ) : isCodexRoutingView ? (
+          <AppPageHeader
+            leading={
+              <HoverTip content={t("nav.home", { defaultValue: "首页" })}>
+                <Button
+                  variant="quiet"
+                  size="icon-compact"
+                  className="h-8 w-8"
+                  aria-label={t("nav.back")}
+                  onClick={openCodexHome}
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </Button>
+              </HoverTip>
+            }
+            icon={<Route className="h-5 w-5" strokeWidth={1.5} />}
+            title={t("nav.routingMode", { defaultValue: "路由模式" })}
+          />
+        ) : (
+          renderAppPageHeader()
         )}
         {renderAppSegments()}
         {isOpenClawView && openclawHealthWarnings.length > 0 && (
@@ -1979,6 +2044,9 @@ function App() {
           appsUpdateAvailable={
             checkToolUpdatesOnStartup && toolUpdatesAvailable
           }
+          isRoutingMode={isCodexRoutingView}
+          onSelectHome={openCodexHome}
+          onSelectRouting={openCodexRouting}
         />
         <main
           ref={mainScrollRef}

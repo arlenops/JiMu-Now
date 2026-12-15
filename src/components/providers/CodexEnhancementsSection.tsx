@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Image, Languages, SlidersHorizontal } from "lucide-react";
 import { toast } from "@/lib/toast";
 import {
   codexDesktopApi,
@@ -9,7 +8,6 @@ import {
 } from "@/lib/api";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
 import {
   CODEX_DESKTOP_STATUS_QUERY_KEY,
   CODEX_IMAGE_ENHANCEMENT_STATUS_QUERY_KEY,
@@ -22,13 +20,10 @@ import { CodexImageMcpConfigDialog } from "@/components/providers/CodexImageMcpC
 interface EnhancementCardProps {
   title: string;
   description: string;
+  descriptionTitle?: string;
   enabled: boolean;
   pending: boolean;
-  icon: ReactNode;
-  iconBadgeClassName: string;
-  summary?: ReactNode;
-  actionLabel?: string;
-  onAction?: () => void;
+  titleExtra?: ReactNode;
   onToggle: () => void;
 }
 
@@ -50,93 +45,54 @@ function formatImageSourceSummary(cfg?: CodexImageMcpConfigView): string {
 function EnhancementCard({
   title,
   description,
+  descriptionTitle,
   enabled,
   pending,
-  icon,
-  iconBadgeClassName,
-  summary,
-  actionLabel,
-  onAction,
+  titleExtra,
   onToggle,
 }: EnhancementCardProps) {
   return (
-    <div className="flex items-start gap-3.5 rounded-[16px] border border-border bg-surface px-5 py-[18px]">
-      <div
-        aria-hidden="true"
+    <div className="flex items-center gap-3 rounded-[16px] border border-border bg-surface py-[13px] pe-3.5 ps-[18px]">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-1 text-[13.5px] font-semibold text-fg-1">
+          <span>{title}</span>
+          {titleExtra}
+        </div>
+        <div
+          title={descriptionTitle ?? description}
+          className="truncate text-[12.5px] text-fg-3"
+        >
+          {description}
+        </div>
+      </div>
+
+      <button
+        type="button"
+        role="switch"
+        aria-checked={enabled}
+        aria-label={title}
+        disabled={pending}
+        onClick={onToggle}
         className={cn(
-          "flex h-10 w-10 shrink-0 items-center justify-center rounded-[11px]",
-          iconBadgeClassName,
+          "flex h-6 w-[42px] shrink-0 cursor-pointer items-center rounded-full p-[3px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-45",
+          enabled
+            ? "bg-[#10B981]"
+            : "bg-[#D4D4D8] dark:bg-zinc-600",
         )}
       >
-        {icon}
-      </div>
-
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[15px] font-semibold text-fg-1">{title}</span>
-          <span
-            className={cn(
-              "rounded-[6px] px-[7px] py-[1px] text-[11px] font-semibold",
-              enabled
-                ? "bg-success-soft text-success-text"
-                : "bg-subtle text-fg-2",
-            )}
-          >
-            {enabled ? "已开启" : "未开启"}
-          </span>
-        </div>
-        <p className="m-0 mt-1 text-[13px] leading-[1.55] text-fg-2">
-          {description}
-        </p>
-        {summary && (
-          <div className="mt-2 truncate text-[12px] font-medium text-fg-3">
-            {summary}
-          </div>
-        )}
-      </div>
-
-      <div className="mt-[5px] flex shrink-0 items-center gap-2">
-        {actionLabel && onAction && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onAction}
-            className="h-7 gap-1 px-2.5 text-[12px]"
-          >
-            <SlidersHorizontal className="h-3 w-3" />
-            <span>{actionLabel}</span>
-          </Button>
-        )}
-
-        <button
-          type="button"
-          role="switch"
-          aria-checked={enabled}
-          aria-label={title}
-          disabled={pending}
-          onClick={onToggle}
+        <span
+          aria-hidden="true"
           className={cn(
-            "flex h-[26px] w-[44px] shrink-0 cursor-pointer items-center rounded-full p-[3px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-45",
-            enabled ? "bg-inverse" : "bg-control-off",
+            "h-[18px] w-[18px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.2)] transition-transform duration-150",
+            enabled ? "translate-x-[18px]" : "translate-x-0",
           )}
-        >
-          <span
-            aria-hidden="true"
-            className={cn(
-              "h-5 w-5 rounded-full shadow-sm transition-transform duration-150",
-              enabled
-                ? "translate-x-[18px] bg-inverse-fg"
-                : "translate-x-0 bg-white",
-            )}
-          />
-        </button>
-      </div>
+        />
+      </button>
     </div>
   );
 }
 
-/** 作用于本机 Codex 客户端的全局增强开关区（汉化客户端 + 生图 MCP）。 */
+/** 作用于本机 Codex 客户端的常用功能开关区（中文界面 + AI 生图）。 */
 export function CodexEnhancementsSection() {
   const queryClient = useQueryClient();
   const { data: desktopStatus } = useCodexDesktopStatus();
@@ -218,44 +174,33 @@ export function CodexEnhancementsSection() {
 
   return (
     <section
-      aria-labelledby="codex-enhancements-heading"
-      className="flex flex-col gap-3"
+      aria-label="常用功能"
+      className="grid grid-cols-1 gap-3 sm:grid-cols-2"
     >
-      <div className="flex flex-wrap items-baseline gap-2.5">
-        <h2
-          id="codex-enhancements-heading"
-          className="m-0 text-[16px] font-semibold text-fg-1"
-        >
-          客户端增强
-        </h2>
-        <span className="text-[13px] text-fg-3">
-          作用于本机 Codex，切换线路不受影响
-        </span>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <EnhancementCard
-          title="汉化客户端"
-          description="把 Codex 的菜单、按钮和提示换成简体中文。"
-          enabled={chineseEnabled}
-          pending={isTogglingChinese}
-          icon={<Languages className="h-5 w-5" />}
-          iconBadgeClassName="bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
-          onToggle={() => void handleToggleChinese()}
-        />
-        <EnhancementCard
-          title="生图 MCP"
-          description="开启后 Codex 可以在对话里直接生成和修改图片。"
-          enabled={imageEnabled}
-          pending={isTogglingImage}
-          icon={<Image className="h-5 w-5" />}
-          iconBadgeClassName="bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300"
-          summary={formatImageSourceSummary(imageConfig)}
-          actionLabel="配置"
-          onAction={() => setConfigDialogOpen(true)}
-          onToggle={() => void handleToggleImage()}
-        />
-      </div>
+      <EnhancementCard
+        title="中文界面"
+        description="Codex 菜单显示中文"
+        enabled={chineseEnabled}
+        pending={isTogglingChinese}
+        onToggle={() => void handleToggleChinese()}
+      />
+      <EnhancementCard
+        title="AI 生图"
+        description="在对话里直接画图"
+        descriptionTitle={formatImageSourceSummary(imageConfig)}
+        enabled={imageEnabled}
+        pending={isTogglingImage}
+        titleExtra={
+          <button
+            type="button"
+            onClick={() => setConfigDialogOpen(true)}
+            className="ms-1 text-[12px] font-normal text-fg-2 underline-offset-2 transition-colors hover:text-fg-1 hover:underline"
+          >
+            设置
+          </button>
+        }
+        onToggle={() => void handleToggleImage()}
+      />
 
       <CodexImageMcpConfigDialog
         open={configDialogOpen}

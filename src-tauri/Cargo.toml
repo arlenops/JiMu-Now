@@ -1,6 +1,6 @@
 [package]
 name = "jimu-now"
-version = "1.0.8"
+version = "1.0.9"
 description = "JiMu_Now - Codex Provider Assistant"
 authors = ["JiMu_Now"]
 license = "MIT"

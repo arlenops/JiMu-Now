@@ -2,7 +2,7 @@ import { createPortal } from "react-dom";
 import { badgeVariants } from "@/components/ui/badge";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { cn } from "@/lib/utils";
-import { useEffect, useMemo, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
@@ -89,6 +89,10 @@ interface SwitchModePanelProps extends ListCallbacks {
   onNeedsRouteHandled?: () => void;
   /** 正在看的那格变了：新增 / 编辑供应商按它选表单布局。需要是稳定的回调 */
   onViewChange?: (app: AppIdWith<"routeMode">, view: AppMode) => void;
+  /** 外部请求切到指定模式页签（如侧栏「首页」/「路由模式」入口） */
+  requestedView?: { mode: AppMode; nonce: number } | null;
+  /** Codex 简单模式下直连首页隐藏顶部直连/路由切换条 */
+  hideDirectModeTabs?: boolean;
 }
 
 /** Gemini CLI、Grok Build、Claude Desktop 没有聚合模式（Q6）：那一格隐藏，前两格位置不变。 */
@@ -124,6 +128,8 @@ export function SwitchModePanel({
   needsRouteRequest,
   onNeedsRouteHandled,
   onViewChange,
+  requestedView,
+  hideDirectModeTabs = false,
   ...listCallbacks
 }: SwitchModePanelProps) {
   const { t } = useTranslation();
@@ -138,11 +144,28 @@ export function SwitchModePanel({
   const routeId = modeView?.routeProviderId ?? null;
 
   // 离开页面再回来、或生效的模式变了，一律落在生效的那格（「查看中」不持久化）
-  const [view, setView] = useState<AppMode>(active);
+  const [view, setView] = useState<AppMode>(() =>
+    requestedView && modes.includes(requestedView.mode)
+      ? requestedView.mode
+      : active,
+  );
+  const prevAppActiveRef = useRef({ app, active });
+  const lastRequestedNonceRef = useRef<number | null>(null);
   const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
+    const prev = prevAppActiveRef.current;
+    if (prev.app === app && prev.active === active) return;
+    prevAppActiveRef.current = { app, active };
     setView(active);
   }, [app, active]);
+  useEffect(() => {
+    if (!requestedView) return;
+    if (lastRequestedNonceRef.current === requestedView.nonce) return;
+    lastRequestedNonceRef.current = requestedView.nonce;
+    if (modes.includes(requestedView.mode)) {
+      setView(requestedView.mode);
+    }
+  }, [modes, requestedView]);
   useEffect(() => {
     onViewChange?.(app, view);
   }, [app, view, onViewChange]);
@@ -593,6 +616,9 @@ export function SwitchModePanel({
     );
   }
 
+  const isCodexDirectCanvas = app === "codex" && view === "direct";
+  const showModeTabs = !(hideDirectModeTabs && isCodexDirectCanvas);
+
   return (
     <>
       {statusSlot &&
@@ -634,43 +660,61 @@ export function SwitchModePanel({
           </HoverTip>,
           statusSlot,
         )}
-      <ModeTabs
-        modes={modes}
-        active={active}
-        view={view}
-        onView={setView}
-        failover={
-          hasFailover && view === "route" && active === "route"
-            ? {
-                enabled: failoverOn,
-                disabled: setFailover.isPending,
-                onChange: handleFailoverChange,
-              }
-            : undefined
-        }
-        onOpenRouteSettings={
-          hasFailover && view === "route" && active === "route"
-            ? () => setRouteSettingsOpen(true)
-            : undefined
-        }
-        onOpenStackSettings={
-          app === "codex" && view === "stack" && active === "stack"
-            ? () => setStackSettingsOpen(true)
-            : undefined
-        }
-        searchSlotRef={setSearchSlot}
-      />
+      {showModeTabs && (
+        <ModeTabs
+          modes={modes}
+          active={active}
+          view={view}
+          onView={setView}
+          failover={
+            hasFailover && view === "route" && active === "route"
+              ? {
+                  enabled: failoverOn,
+                  disabled: setFailover.isPending,
+                  onChange: handleFailoverChange,
+                }
+              : undefined
+          }
+          onOpenRouteSettings={
+            hasFailover && view === "route" && active === "route"
+              ? () => setRouteSettingsOpen(true)
+              : undefined
+          }
+          onOpenStackSettings={
+            app === "codex" && view === "stack" && active === "stack"
+              ? () => setStackSettingsOpen(true)
+              : undefined
+          }
+          searchSlotRef={setSearchSlot}
+        />
+      )}
       <div
         ref={scrollRef}
         id="main-content"
-        className="min-h-0 flex-1 overflow-y-auto scroll-stable overflow-x-hidden px-6 pb-12 pt-3"
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto scroll-stable overflow-x-hidden",
+          isCodexDirectCanvas
+            ? cn(
+                "bg-[#FBFBFC] px-6 pb-8 dark:bg-app sm:px-8",
+                showModeTabs ? "pt-3" : "pt-0",
+              )
+            : "px-6 pb-12 pt-3",
+        )}
       >
         {notices.length > 0 && (
-          <div role="status" className="mb-3 flex flex-col gap-2">
+          <div
+            role="status"
+            className={cn(
+              "flex flex-col gap-2",
+              isCodexDirectCanvas
+                ? "mx-auto mb-4 w-full max-w-[680px]"
+                : "mb-3",
+            )}
+          >
             {notices}
           </div>
         )}
-        {app === "codex" && view === "direct" ? (
+        {isCodexDirectCanvas ? (
           <CodexDualWorkbench
             {...listCallbacks}
             providers={providers}

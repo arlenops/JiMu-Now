@@ -115,15 +115,16 @@ export interface CodexModelsDialogProps {
   fetchedModels: FetchedModel[];
   isFetchingModels: boolean;
   onFetchModels: () => void;
+  onSaved?: () => void;
 }
+
+export type SelectableModel = CodexCatalogModel & {
+  isFallbackDefault?: boolean;
+};
 
 type CatalogRow = CodexCatalogModel & {
   rowId: string;
   isNew?: boolean;
-};
-
-type SelectableModel = CodexCatalogModel & {
-  isFallbackDefault?: boolean;
 };
 
 const TIER_DEFAULT = "__default__";
@@ -229,7 +230,7 @@ function catalogRowsMatchModels(
   });
 }
 
-function formatContextCompact(value?: string | number): string {
+export function formatContextCompact(value?: string | number): string {
   const raw = String(value ?? "").replace(/[^\d]/g, "");
   if (!raw) return "—";
   const tokens = Number.parseInt(raw, 10);
@@ -308,7 +309,7 @@ function summarizeFlags(row: CatalogRow): string[] {
   return flags;
 }
 
-function getCompactReasoningSummary(levels?: string[]): string | null {
+export function getCompactReasoningSummary(levels?: string[]): string | null {
   if (!levels || levels.length === 0) return null;
   const formatted = formatReasoningLevelsLabel(levels);
   if (!formatted) return null;
@@ -871,15 +872,11 @@ export function useCodexFetchedModels(provider?: Provider) {
   };
 }
 
-/** JiMu-API 主卡片右侧「模型」快捷选择栏，与左侧「API 密钥」并列。 */
-export function CodexModelQuickField({
-  provider,
-  appId,
-  fetchedModels,
-  isFetchingModels,
-  onFetchModels,
-  onOpenManager,
-}: CodexModelQuickFieldProps) {
+/** 共享解析和切换 JiMu / Codex 默认模型的状态钩子。 */
+export function useCodexModelQuickState(
+  provider?: Provider,
+  appId: AppId = "codex",
+) {
   const queryClient = useQueryClient();
   const parsed = useMemo(() => extractProviderModelState(provider), [provider]);
   const [isUpdating, setIsUpdating] = useState(false);
@@ -914,6 +911,79 @@ export function CodexModelQuickField({
     [activeModelId, selectableModels],
   );
 
+  const selectDefaultModel = useCallback(
+    async (nextModelId: string): Promise<boolean> => {
+      if (!provider || !nextModelId || nextModelId === activeModelId) {
+        return false;
+      }
+      const target = selectableModels.find((item) => item.model === nextModelId);
+      const label = target?.displayName?.trim() || nextModelId;
+      const reordered =
+        parsed.models.length > 0
+          ? withDefaultModelFirst(parsed.models, nextModelId)
+          : [];
+
+      setIsUpdating(true);
+      try {
+        await persistCodexModelConfig({
+          provider,
+          appId,
+          models: reordered,
+          autoReviewModel: parsed.autoReviewModel,
+          defaultModelOverride: nextModelId,
+          queryClient,
+          successMessage: `已切换模型为 ${label}，重启 Codex 后生效`,
+        });
+        return true;
+      } catch (err) {
+        toast.error(extractErrorMessage(err) || "切换模型失败");
+        return false;
+      } finally {
+        setIsUpdating(false);
+      }
+    },
+    [
+      activeModelId,
+      appId,
+      parsed.autoReviewModel,
+      parsed.models,
+      provider,
+      queryClient,
+      selectableModels,
+    ],
+  );
+
+  return {
+    parsed,
+    selectableModels,
+    activeModelId,
+    activeModel,
+    isUpdating,
+    selectDefaultModel,
+  };
+}
+
+/** JiMu-API 主卡片右侧「模型」快捷选择栏，与左侧「API 密钥」并列。 */
+export function CodexModelQuickField({
+  provider,
+  appId,
+  fetchedModels,
+  isFetchingModels,
+  onFetchModels,
+  onOpenManager,
+}: CodexModelQuickFieldProps) {
+  const queryClient = useQueryClient();
+  const {
+    parsed,
+    selectableModels,
+    activeModelId,
+    activeModel,
+    isUpdating: isSelectingModel,
+    selectDefaultModel,
+  } = useCodexModelQuickState(provider, appId);
+  const [isApplyingFetched, setIsApplyingFetched] = useState(false);
+  const isUpdating = isSelectingModel || isApplyingFetched;
+
   const configuredModelIds = useMemo(
     () => parsed.models.map((item) => item.model.trim()).filter(Boolean),
     [parsed.models],
@@ -927,36 +997,9 @@ export function CodexModelQuickField({
         ? "默认配置"
         : "未配置";
 
-  const handleSwitchDefaultModel = async (nextModelId: string) => {
-    if (!provider || !nextModelId || nextModelId === activeModelId) return;
-    const target = selectableModels.find((item) => item.model === nextModelId);
-    const label = target?.displayName?.trim() || nextModelId;
-    const reordered =
-      parsed.models.length > 0
-        ? withDefaultModelFirst(parsed.models, nextModelId)
-        : [];
-
-    setIsUpdating(true);
-    try {
-      await persistCodexModelConfig({
-        provider,
-        appId,
-        models: reordered,
-        autoReviewModel: parsed.autoReviewModel,
-        defaultModelOverride: nextModelId,
-        queryClient,
-        successMessage: `已切换模型为 ${label}，重启 Codex 后生效`,
-      });
-    } catch (err) {
-      toast.error(extractErrorMessage(err) || "切换模型失败");
-    } finally {
-      setIsUpdating(false);
-    }
-  };
-
   const handleApplyFetched = async (selection: FetchedModelSelection) => {
     if (!provider) return;
-    setIsUpdating(true);
+    setIsApplyingFetched(true);
     try {
       const nextRows = await buildRowsFromFetchedSelection({
         selection,
@@ -975,7 +1018,7 @@ export function CodexModelQuickField({
     } catch (err) {
       toast.error(extractErrorMessage(err) || "保存模型列表失败");
     } finally {
-      setIsUpdating(false);
+      setIsApplyingFetched(false);
     }
   };
 
@@ -1043,7 +1086,7 @@ export function CodexModelQuickField({
         <Select
           value={activeModelId}
           disabled={isUpdating}
-          onValueChange={(value) => void handleSwitchDefaultModel(value)}
+          onValueChange={(value) => void selectDefaultModel(value)}
         >
           <SelectTrigger
             id="jimu-model-select"
@@ -1133,6 +1176,7 @@ export function CodexModelsDialog({
   fetchedModels,
   isFetchingModels,
   onFetchModels,
+  onSaved,
 }: CodexModelsDialogProps) {
   const [isSaving, setIsSaving] = useState(false);
 
@@ -1158,6 +1202,7 @@ export function CodexModelsDialog({
             onFetchModels={onFetchModels}
             isSaving={isSaving}
             onSavingChange={setIsSaving}
+            onSaved={onSaved}
             onClose={() => onOpenChange(false)}
           />
         </DialogContent>
@@ -1175,6 +1220,7 @@ function CodexModelsDialogBody({
   onFetchModels,
   isSaving,
   onSavingChange,
+  onSaved,
   onClose,
 }: {
   provider?: Provider;
@@ -1185,6 +1231,7 @@ function CodexModelsDialogBody({
   onFetchModels: () => void;
   isSaving: boolean;
   onSavingChange: (saving: boolean) => void;
+  onSaved?: () => void;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -1278,6 +1325,7 @@ function CodexModelsDialogBody({
         setExpandedRowId((prev) =>
           prev && !savedRows.some((r) => r.rowId === prev) ? null : prev,
         );
+        onSaved?.();
         return true;
       } catch (err) {
         toast.error(extractErrorMessage(err) || "保存模型列表失败");
@@ -1286,7 +1334,7 @@ function CodexModelsDialogBody({
         onSavingChange(false);
       }
     },
-    [appId, onSavingChange, parsed.autoReviewModel, provider, queryClient],
+    [appId, onSaved, onSavingChange, parsed.autoReviewModel, provider, queryClient],
   );
 
   const handleApplyFetchedSelection = useCallback(

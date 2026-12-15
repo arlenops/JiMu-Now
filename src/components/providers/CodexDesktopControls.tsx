@@ -56,6 +56,17 @@ export function getChatGptDownloadUrl(
   return CHATGPT_DOWNLOAD_URL_FALLBACK;
 }
 
+/** 按当前运行平台打开官方 ChatGPT / Codex 桌面客户端下载页或安装包。 */
+export async function openChatGptDownloadPage(): Promise<void> {
+  try {
+    await settingsApi.openExternal(getChatGptDownloadUrl());
+  } catch (error) {
+    toast.error(extractErrorMessage(error) || "打开下载链接失败", {
+      closeButton: true,
+    });
+  }
+}
+
 type CodexDesktopAction = "launch" | "restart" | "stop";
 
 const ACTION_ERROR_FALLBACK: Record<CodexDesktopAction, string> = {
@@ -98,7 +109,8 @@ export function useCodexEnhancementsDirty() {
   return [dirty, setDirty] as const;
 }
 
-function useCodexDesktopAction() {
+/** 共享触发本机 Codex 启动 / 重启 / 停止操作的状态与动作封装。 */
+export function useCodexDesktopAction() {
   const queryClient = useQueryClient();
   const [, setEnhancementsDirty] = useCodexEnhancementsDirty();
 
@@ -212,21 +224,11 @@ export function CodexDesktopHeaderActions() {
   const running = Boolean(status?.installed && status?.running);
 
   if (notInstalled) {
-    const handleDownloadChatGpt = async () => {
-      try {
-        await settingsApi.openExternal(getChatGptDownloadUrl());
-      } catch (error) {
-        toast.error(extractErrorMessage(error) || "打开下载链接失败", {
-          closeButton: true,
-        });
-      }
-    };
-
     return (
       <Button
         type="button"
         size="regular"
-        onClick={() => void handleDownloadChatGpt()}
+        onClick={() => void openChatGptDownloadPage()}
         className="gap-1.5 rounded-[10px] bg-inverse px-3.5 text-[13px] font-semibold text-inverse-fg hover:bg-inverse-hover"
       >
         <Download className="h-3.5 w-3.5" strokeWidth={2.3} />

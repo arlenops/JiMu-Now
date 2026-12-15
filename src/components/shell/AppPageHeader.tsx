@@ -131,7 +131,9 @@ export function AppPageHeader({
 export function usePageHeaderBottom() {
   const [bottom, setBottom] = useState(PAGE_HEADER_HEIGHT);
   useLayoutEffect(() => {
-    const header = document.querySelector("#content-area header");
+    const header = document.querySelector(
+      "#content-area header, #content-area [data-window-controls-strip]",
+    );
     const measured = header?.getBoundingClientRect().bottom;
     if (measured) setBottom(measured);
   }, []);

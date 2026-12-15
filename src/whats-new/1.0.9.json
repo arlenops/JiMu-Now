@@ -1,0 +1,26 @@
+{
+  "version": "1.0.9",
+  "items": [
+    {
+      "type": "improve",
+      "zh": "重设计极简 Codex 首页，新增 Hero 状态与准备条",
+      "zh-TW": "重設計極簡 Codex 首頁，新增 Hero 狀態與準備條",
+      "ja": "シンプルな Codex ホームを再設計し、準備チェック表示を追加",
+      "en": "Redesigned minimalist Codex home with Hero status and readiness checklist"
+    },
+    {
+      "type": "improve",
+      "zh": "取消首页顶部栏，侧栏收归「更多功能」与路由入口",
+      "zh-TW": "取消首頁頂部欄，側欄收歸「更多功能」與路由入口",
+      "ja": "トップヘッダーを廃止し、サイドバーに「その他の機能」とルーティングを集約",
+      "en": "Removed home top bar and organized extra tools & routing in the sidebar"
+    },
+    {
+      "type": "improve",
+      "zh": "合并线路分段、密钥与模型选择及常用功能开关",
+      "zh-TW": "合併線路分段、金鑰與模型選擇及常用功能開關",
+      "ja": "回線切替、キー・モデル選択、よく使うトグルを統合",
+      "en": "Unified line switcher, key/model pickers, and quick feature toggles"
+    }
+  ]
+}

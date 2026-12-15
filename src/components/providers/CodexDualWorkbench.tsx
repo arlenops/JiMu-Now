@@ -1,13 +1,18 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeftRight,
-  CheckCircle2,
+  Check,
+  ChevronDown,
+  Cpu,
+  Download,
   KeyRound,
   Loader2,
   LogOut,
+  MoreHorizontal,
   Pencil,
+  Play,
   Plus,
   RotateCw,
+  SlidersHorizontal,
   Terminal,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -29,7 +34,8 @@ import { parseFiniteNumber } from "@/components/usage/format";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
 import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
-import { ProviderIconBox } from "@/components/ProviderIconBox";
+import { cn } from "@/lib/utils";
+import appLogo from "@/assets/icons/logo.png";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -39,9 +45,21 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { HoverTip } from "@/components/ui/hover-tip";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -52,17 +70,25 @@ import {
 import { useCodexOauth } from "@/components/providers/forms/hooks/useCodexOauth";
 import type { SwitchModeProps } from "@/components/providers/ProviderList";
 import {
-  CodexModelQuickField,
   CodexModelsDialog,
+  formatContextCompact,
+  getCompactReasoningSummary,
   useCodexFetchedModels,
+  useCodexModelQuickState,
 } from "@/components/providers/CodexInlineModelList";
+import {
+  openChatGptDownloadPage,
+  useCodexDesktopAction,
+  useCodexDesktopStatus,
+  useCodexEnhancementsDirty,
+} from "@/components/providers/CodexDesktopControls";
 import { CodexEnhancementsSection } from "@/components/providers/CodexEnhancementsSection";
 import { JimuAuthPanel } from "@/components/providers/JimuAuthPanel";
 import { JimuRechargeDialog } from "@/components/providers/JimuRechargeDialog";
 
-const JIMU_SITE_URL = "https://api.jimu88.com";
-const OPENAI_OFFICIAL_URL = "https://chatgpt.com/codex";
 const TODAY_USAGE_RANGE: UsageRangeSelection = { preset: "today" };
+
+type WorkbenchLine = "jimu" | "openai";
 
 function isJimuEndpoint(url?: string): boolean {
   if (!url) return false;
@@ -193,6 +219,44 @@ export function CodexDualWorkbench({
     officialProvider && activeDirectId === officialProvider.id,
   );
 
+  // ── 线路页签状态（仅在真实直连提供商变化时同步，避免用户切页签看登录表单时跳回） ──
+  const [selectedLine, setSelectedLine] = useState<WorkbenchLine>(() =>
+    isOfficialActive ? "openai" : "jimu",
+  );
+  const prevActiveDirectIdRef = useRef(activeDirectId);
+  useEffect(() => {
+    if (prevActiveDirectIdRef.current === activeDirectId) return;
+    prevActiveDirectIdRef.current = activeDirectId;
+    if (isOfficialActive) {
+      setSelectedLine("openai");
+    } else if (isJimuActive) {
+      setSelectedLine("jimu");
+    }
+  }, [activeDirectId, isJimuActive, isOfficialActive]);
+
+  // ── 本机 Codex 客户端运行状态与操作 ──
+  const {
+    data: desktopStatus,
+    isFetching: isDesktopFetching,
+    refetch: refetchDesktopStatus,
+  } = useCodexDesktopStatus();
+  const { busyAction, isBusy, runAction } = useCodexDesktopAction();
+  const [enhancementsDirty, setEnhancementsDirty] = useCodexEnhancementsDirty();
+
+  const notInstalled =
+    desktopStatus !== undefined && !desktopStatus.installed;
+  const installed = !notInstalled;
+  const running = installed && Boolean(desktopStatus?.running);
+
+  const prevRunningRef = useRef<boolean | undefined>(undefined);
+  useEffect(() => {
+    const currentRunning = desktopStatus?.running;
+    if (prevRunningRef.current === true && currentRunning === false) {
+      setEnhancementsDirty(false);
+    }
+    prevRunningRef.current = currentRunning;
+  }, [desktopStatus?.running, setEnhancementsDirty]);
+
   // ── JiMu-API 账号会话与密钥 ──
   const {
     data: jimuStatus,
@@ -212,6 +276,8 @@ export function CodexDualWorkbench({
   const [isApplying, setIsApplying] = useState(false);
   const [selectedKeyId, setSelectedKeyId] = useState<number | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
+  const [keyPopoverOpen, setKeyPopoverOpen] = useState(false);
+  const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
   const [createKeyDialogOpen, setCreateKeyDialogOpen] = useState(false);
   const [newKeyName, setNewKeyName] = useState("JiMu_Now Codex");
   const [createKeyGroupId, setCreateKeyGroupId] = useState<number | null>(null);
@@ -223,6 +289,13 @@ export function CodexDualWorkbench({
 
   const { fetchedModels, isFetchingModels, fetchModels } =
     useCodexFetchedModels(jimuProvider);
+  const {
+    selectableModels,
+    activeModelId,
+    activeModel,
+    isUpdating: isUpdatingModel,
+    selectDefaultModel,
+  } = useCodexModelQuickState(jimuProvider, appId);
 
   const usableKeys = useMemo(() => {
     const all = jimuStatus?.keys ?? [];
@@ -281,6 +354,9 @@ export function CodexDualWorkbench({
     } else {
       await providersApi.updateTrayMenu().catch(() => {});
       toast.success("已将所选 JiMu 密钥应用到 Codex", { closeButton: true });
+    }
+    if (running) {
+      setEnhancementsDirty(true);
     }
   };
 
@@ -359,15 +435,73 @@ export function CodexDualWorkbench({
     }
   };
 
-  const handleOneClickApply = async () => {
-    if (effectiveKeyId == null) return;
+  const handleApplyKeyById = async (keyId: number) => {
     setIsApplying(true);
     try {
-      await applyKeyAndActivate(effectiveKeyId);
+      await applyKeyAndActivate(keyId);
     } catch (err) {
       toast.error(extractErrorMessage(err) || "应用 JiMu 密钥失败");
     } finally {
       setIsApplying(false);
+    }
+  };
+
+  const handleOneClickApply = async () => {
+    if (effectiveKeyId == null) return;
+    await handleApplyKeyById(effectiveKeyId);
+  };
+
+  const handlePickKey = async (keyId: number) => {
+    setKeyPopoverOpen(false);
+    setSelectedKeyId(keyId);
+    if (isJimuActive && jimuStatus?.appliedKeyId === keyId) {
+      return;
+    }
+    await handleApplyKeyById(keyId);
+  };
+
+  const handleSelectModel = async (nextModelId: string) => {
+    setModelPopoverOpen(false);
+    const updated = await selectDefaultModel(nextModelId);
+    if (updated && running) {
+      setEnhancementsDirty(true);
+    }
+  };
+
+  const handleSelectLine = async (targetLine: WorkbenchLine) => {
+    setSelectedLine(targetLine);
+    if (targetLine === "openai") {
+      if (officialProvider && !isOfficialActive) {
+        await Promise.resolve(onSwitch(officialProvider));
+        if (running) {
+          setEnhancementsDirty(true);
+        }
+      }
+      return;
+    }
+
+    if (
+      !isJimuActive &&
+      Boolean(jimuStatus?.loggedIn && jimuStatus.user) &&
+      effectiveKeyId != null
+    ) {
+      if (jimuProvider && jimuStatus?.appliedKeyId === effectiveKeyId) {
+        await Promise.resolve(onSwitch(jimuProvider));
+        if (running) {
+          setEnhancementsDirty(true);
+        }
+      } else {
+        await handleApplyKeyById(effectiveKeyId);
+      }
+    }
+  };
+
+  const handleRedetectDesktop = async () => {
+    const res = await refetchDesktopStatus();
+    if (!res.data?.installed) {
+      toast.info("暂未检测到 ChatGPT 客户端，请先完成安装", {
+        closeButton: true,
+      });
     }
   };
 
@@ -395,334 +529,587 @@ export function CodexDualWorkbench({
     jimuStatus?.appliedKeyId === effectiveKeyId;
 
   const isLoggedIn = Boolean(jimuStatus?.loggedIn && jimuStatus.user);
+  const isJimuKeyReady =
+    isJimuActive &&
+    (isSelectedKeyCurrentlyApplied || Boolean(jimuStatus?.appliedKeyId));
+
+  const activeModelDisplay =
+    activeModel?.displayName?.trim() || activeModel?.model || "";
+  const heroTitle = notInstalled
+    ? "先装好 ChatGPT"
+    : running
+      ? "Codex 正在运行"
+      : "一切就绪，可以开始了";
+  const heroSub = notInstalled
+    ? "Codex 运行在 ChatGPT 桌面版里，装好就能一键启动"
+    : selectedLine === "openai"
+      ? "正在使用 OpenAI 官方线路"
+      : `正在使用 JiMu-API 中转站${activeModelDisplay ? ` · ${activeModelDisplay}` : ""}`;
+
+  const steps =
+    selectedLine === "openai"
+      ? [
+          { done: installed, label: installed ? "已安装 ChatGPT" : "安装 ChatGPT" },
+          {
+            done: oauthAccounts.length > 0,
+            label: oauthAccounts.length > 0 ? "已登录 ChatGPT" : "使用 ChatGPT 账号",
+          },
+          {
+            done: isOfficialActive,
+            label: isOfficialActive ? "官方线路已生效" : "切换官方线路",
+          },
+        ]
+      : [
+          { done: installed, label: installed ? "已安装 ChatGPT" : "安装 ChatGPT" },
+          { done: isLoggedIn, label: isLoggedIn ? "已登录 JiMu-API" : "登录 JiMu-API" },
+          { done: isJimuKeyReady, label: isJimuKeyReady ? "密钥已生效" : "配置 API 密钥" },
+        ];
 
   return (
-    <div className="mx-auto flex w-full max-w-[980px] flex-col gap-6 pb-4">
-      {/* 主卡片：JiMu-API 中转站 */}
+    <div className="mx-auto flex w-full max-w-[680px] flex-col gap-4 pb-4">
+      {/* Hero：Codex 状态与主启动入口 */}
       <section
-        aria-label="当前线路"
-        className="overflow-hidden rounded-[16px] border border-border bg-surface shadow-[0_1px_2px_rgba(24,24,27,0.04),0_12px_32px_-16px_rgba(24,24,27,0.12)]"
+        aria-label="Codex 状态"
+        className="flex flex-col items-center gap-1.5 rounded-[20px] border border-border bg-surface px-7 pb-5 pt-6 text-center shadow-[0_12px_32px_-20px_rgba(24,24,27,0.18)] dark:shadow-[0_12px_32px_-20px_rgba(0,0,0,0.45)]"
       >
-        <div className="flex flex-wrap items-center gap-3.5 px-6 py-5">
-          <ProviderIconBox
-            icon="jimu"
-            name="JiMu-API 中转站"
-            className="h-11 w-11 rounded-[12px] bg-subtle text-fg-1"
-            iconClassName="!h-11 !w-11"
-            fallbackClassName="bg-subtle text-fg-1"
-          />
-          <div className="min-w-0 flex-1 basis-[210px]">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em] text-fg-1">
-                JiMu-API 中转站
-              </h2>
-              <span className="rounded-[6px] bg-subtle px-[7px] py-[2px] text-[11px] font-medium text-fg-2">
-                中转
-              </span>
-              {isJimuActive && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-success-soft px-[9px] py-[2px] text-[12px] font-semibold text-success-text">
-                  <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                  使用中
-                </span>
-              )}
-            </div>
-            <button
+        <img
+          src={appLogo}
+          alt="JiMu_Now"
+          draggable={false}
+          className="h-[60px] w-[60px] shrink-0 rounded-[14px]"
+        />
+        <h1 className="m-0 mt-2.5 text-[22px] font-bold tracking-[-0.01em] text-fg-1">
+          {heroTitle}
+        </h1>
+        <p className="m-0 text-[14px] text-fg-3">{heroSub}</p>
+
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          {notInstalled ? (
+            <>
+              <Button
+                type="button"
+                onClick={() => void openChatGptDownloadPage()}
+                className="h-12 gap-2.5 rounded-[12px] bg-inverse px-7 text-[15px] font-semibold text-inverse-fg shadow-[0_8px_20px_-10px_rgba(24,24,27,0.6)] hover:bg-inverse-hover"
+              >
+                <Download className="h-[17px] w-[17px]" strokeWidth={2.4} />
+                下载 ChatGPT
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isDesktopFetching}
+                onClick={() => void handleRedetectDesktop()}
+                className="h-12 gap-1.5 rounded-[12px] border border-border bg-surface px-[18px] text-[14px] font-medium text-fg-1 hover:bg-subtle"
+              >
+                {isDesktopFetching && (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                )}
+                我已安装
+              </Button>
+            </>
+          ) : running ? (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isBusy}
+                onClick={() => void runAction("restart")}
+                className="h-12 gap-2 rounded-[12px] border border-border bg-surface px-[22px] text-[15px] font-semibold text-fg-1 hover:bg-subtle"
+              >
+                {busyAction === "restart" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <RotateCw className="h-4 w-4" strokeWidth={2.2} />
+                )}
+                重启
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isBusy}
+                onClick={() => void runAction("stop")}
+                className="h-12 gap-1.5 rounded-[12px] border border-border bg-surface px-[18px] text-[14px] font-medium text-fg-2 hover:bg-subtle hover:text-fg-1"
+              >
+                {busyAction === "stop" && (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                )}
+                停止
+              </Button>
+            </>
+          ) : (
+            <Button
               type="button"
-              onClick={() => onOpenWebsite(JIMU_SITE_URL)}
-              className="mt-0.5 block max-w-full truncate text-left font-mono text-[12.5px] text-fg-3 underline-offset-[3px] hover:text-fg-1 hover:underline"
-              title={JIMU_SITE_URL}
+              disabled={isBusy}
+              onClick={() => void runAction("launch")}
+              className="h-12 gap-2.5 rounded-[12px] bg-inverse px-8 text-[15px] font-semibold text-inverse-fg shadow-[0_8px_20px_-10px_rgba(24,24,27,0.6)] hover:bg-inverse-hover"
             >
-              {JIMU_SITE_URL}
-            </button>
-          </div>
-
-          {isLoggedIn && jimuStatus?.user && (
-            <div className="flex flex-wrap items-center gap-y-2">
-              <div className="min-w-0 pr-4">
-                <div className="flex items-center gap-1 text-[12px] text-fg-3">
-                  <span>账户</span>
-                  <HoverTip content="退出登录">
-                    <button
-                      type="button"
-                      aria-label="退出登录"
-                      disabled={isLoggingOut}
-                      onClick={() => void handleLogout()}
-                      className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-fg-3 transition-colors hover:bg-subtle hover:text-danger-text disabled:opacity-50"
-                    >
-                      {isLoggingOut ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <LogOut className="h-3 w-3" strokeWidth={2.2} />
-                      )}
-                    </button>
-                  </HoverTip>
-                </div>
-                <div
-                  className="mt-0.5 max-w-[220px] truncate whitespace-nowrap text-[14px] font-medium text-fg-1"
-                  title={
-                    jimuStatus.user.email || jimuStatus.user.username || ""
-                  }
-                >
-                  {jimuStatus.user.email || jimuStatus.user.username}
-                </div>
-              </div>
-
-              <div className="border-l border-border/70 px-4">
-                <div className="flex items-center gap-1 text-[12px] text-fg-3">
-                  <span>余额</span>
-                  <HoverTip content="刷新余额">
-                    <button
-                      type="button"
-                      aria-label="刷新余额"
-                      disabled={isJimuFetching}
-                      onClick={() => void refetchJimuStatus()}
-                      className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1 disabled:opacity-50"
-                    >
-                      <RotateCw
-                        className={
-                          isJimuFetching ? "h-3 w-3 animate-spin" : "h-3 w-3"
-                        }
-                        strokeWidth={2.4}
-                      />
-                    </button>
-                  </HoverTip>
-                  <button
-                    type="button"
-                    onClick={() => setRechargeDialogOpen(true)}
-                    className="ms-0.5 rounded-[5px] bg-subtle px-1.5 py-[1px] text-[11px] font-medium text-fg-1 transition-colors hover:bg-inverse hover:text-inverse-fg"
-                  >
-                    充值
-                  </button>
-                </div>
-                <div className="mt-0.5 text-[18px] font-semibold leading-tight tracking-[-0.01em] tabular-nums text-fg-1">
-                  {formatUsdBalance(jimuStatus.user.balance)}
-                </div>
-              </div>
-
-              <div className="border-l border-border/70 pl-4 pr-1">
-                <div className="text-[12px] text-fg-3">今日消耗</div>
-                <div className="mt-0.5 text-[18px] font-semibold leading-tight tracking-[-0.01em] tabular-nums text-fg-1">
-                  {todayCostDisplay}
-                </div>
-              </div>
-            </div>
+              {busyAction === "launch" ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Play className="h-[15px] w-[15px] fill-current" />
+              )}
+              一键启动 Codex
+            </Button>
           )}
-
-          <div className="flex shrink-0 items-center gap-1">
-            {isJimuActive && jimuProvider && onOpenTerminal && (
-              <HoverTip content="在终端中打开 Codex">
-                <button
-                  type="button"
-                  onClick={() => onOpenTerminal(jimuProvider)}
-                  aria-label="在终端中打开"
-                  className="flex h-9 w-9 items-center justify-center rounded-[9px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
-                >
-                  <Terminal className="h-[17px] w-[17px]" />
-                </button>
-              </HoverTip>
-            )}
-            {jimuProvider && (
-              <HoverTip content="编辑供应商">
-                <button
-                  type="button"
-                  onClick={() => onEdit(jimuProvider)}
-                  aria-label="编辑供应商"
-                  className="flex h-9 w-9 items-center justify-center rounded-[9px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
-                >
-                  <Pencil className="h-4 w-4" />
-                </button>
-              </HoverTip>
-            )}
-          </div>
         </div>
 
-        {isLoggedIn && jimuStatus?.user ? (
-          <>
-            {/* API 密钥 & 模型双列选择区 */}
-            <div className="grid grid-cols-1 items-start gap-5 border-t border-border/70 px-6 py-5 md:grid-cols-2">
-              <div className="min-w-0">
-                {usableKeys.length > 0 ? (
-                  <div className="flex flex-col gap-2.5">
-                    <div className="flex flex-wrap items-baseline gap-2">
-                      <Label
-                        htmlFor="jimu-key-select"
-                        className="text-[13px] font-semibold text-fg-1"
+        <ol
+          aria-label="准备情况"
+          className="m-0 mt-4 flex w-full list-none flex-wrap justify-center gap-6 border-t border-border/60 px-0 pb-0 pt-3 text-[13px]"
+        >
+          {steps.map((step) => (
+            <li
+              key={step.label}
+              className={cn(
+                "flex items-center gap-1.5",
+                step.done ? "text-fg-2" : "text-fg-3",
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "flex h-4 w-4 shrink-0 items-center justify-center rounded-full",
+                  step.done
+                    ? "bg-[#10B981]"
+                    : "bg-[#D4D4D8] dark:bg-zinc-600",
+                )}
+              >
+                <Check className="h-2.5 w-2.5 text-white" strokeWidth={3.5} />
+              </span>
+              <span>{step.label}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      {/* 运行中变更提醒条 */}
+      {running && enhancementsDirty && (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 rounded-[12px] border border-amber-200 bg-[#FFFBEB] py-2 pe-2 ps-3.5 dark:border-amber-800/70 dark:bg-amber-950/70"
+        >
+          <span className="min-w-0 flex-1 text-[13px] text-[#78350F] dark:text-amber-100">
+            设置已更改，重启 Codex 后生效
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            disabled={isBusy}
+            onClick={() => void runAction("restart")}
+            className="h-[30px] gap-1.5 rounded-[8px] bg-inverse px-3 text-[12.5px] font-semibold text-inverse-fg hover:bg-inverse-hover"
+          >
+            {busyAction === "restart" && (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            )}
+            立即重启
+          </Button>
+        </div>
+      )}
+
+      {/* Setup：线路分段切换、余额/充值、密钥与模型选择 */}
+      <section
+        aria-label="使用设置"
+        className="flex flex-col gap-3.5 rounded-[16px] border border-border bg-surface px-[18px] py-4"
+      >
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-[14px] font-semibold text-fg-1">线路</span>
+          <div
+            role="tablist"
+            aria-label="选择线路"
+            className="inline-flex gap-0.5 rounded-[10px] bg-subtle p-[3px]"
+          >
+            {(
+              [
+                ["jimu", "JiMu-API 中转站"],
+                ["openai", "OpenAI 官方"],
+              ] as const
+            ).map(([id, label]) => {
+              const selected = selectedLine === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => void handleSelectLine(id)}
+                  className={cn(
+                    "h-[30px] rounded-[8px] px-3.5 text-[13px] font-semibold transition-colors",
+                    selected
+                      ? "bg-surface text-fg-1 shadow-[0_1px_2px_rgba(24,24,27,0.12)]"
+                      : "bg-transparent text-fg-2 hover:text-fg-1",
+                  )}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedLine === "jimu" && isLoggedIn && jimuStatus?.user && (
+            <div className="ms-auto flex items-center gap-2.5">
+              <div className="text-right leading-[1.25]">
+                <span className="block text-[11.5px] text-fg-3">
+                  余额 · 今日 {todayCostDisplay}
+                </span>
+                <span className="text-[16px] font-bold tabular-nums text-fg-1">
+                  {formatUsdBalance(jimuStatus.user.balance)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRechargeDialogOpen(true)}
+                className="flex h-8 items-center rounded-[8px] bg-subtle px-3 text-[13px] font-semibold text-fg-1 transition-colors hover:bg-selected"
+              >
+                充值
+              </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="账号与更多"
+                    className="flex h-8 w-8 items-center justify-center rounded-[8px] text-fg-3 transition-colors hover:bg-subtle hover:text-fg-1"
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-[200px]">
+                  <DropdownMenuLabel className="truncate font-normal text-fg-2">
+                    {jimuStatus.user.email || jimuStatus.user.username}
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={isJimuFetching}
+                    onSelect={() => void refetchJimuStatus()}
+                  >
+                    <RotateCw
+                      className={cn(
+                        "mr-2 h-3.5 w-3.5",
+                        isJimuFetching && "animate-spin",
+                      )}
+                    />
+                    刷新余额与密钥
+                  </DropdownMenuItem>
+                  {jimuProvider && isJimuActive && onOpenTerminal && (
+                    <DropdownMenuItem onSelect={() => onOpenTerminal(jimuProvider)}>
+                      <Terminal className="mr-2 h-3.5 w-3.5" />
+                      在终端中打开
+                    </DropdownMenuItem>
+                  )}
+                  {jimuProvider && (
+                    <DropdownMenuItem onSelect={() => onEdit(jimuProvider)}>
+                      <Pencil className="mr-2 h-3.5 w-3.5" />
+                      编辑高级配置
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={isLoggingOut}
+                    onSelect={() => void handleLogout()}
+                    className="text-danger-text focus:text-danger-text"
+                  >
+                    {isLoggingOut ? (
+                      <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <LogOut className="mr-2 h-3.5 w-3.5" />
+                    )}
+                    退出登录
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          )}
+        </div>
+
+        {selectedLine === "jimu" ? (
+          isLoggedIn && jimuStatus?.user ? (
+            <>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {/* 左侧：API 密钥选择器 */}
+                <Popover open={keyPopoverOpen} onOpenChange={setKeyPopoverOpen}>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      aria-haspopup="listbox"
+                      aria-label="选择 API 密钥"
+                      disabled={isApplying || isCreatingKey}
+                      className="flex h-[46px] min-w-0 items-center gap-2.5 rounded-[11px] border border-border bg-surface px-3 text-left text-fg-1 transition-colors hover:bg-subtle disabled:opacity-60"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[#FEF3C7] text-[#B45309] dark:bg-amber-950/70 dark:text-amber-300"
                       >
+                        <KeyRound className="h-[15px] w-[15px]" strokeWidth={2.2} />
+                      </span>
+                      <span className="min-w-0 flex-1 leading-[1.25]">
+                        <span className="block truncate text-[11.5px] text-fg-3">
+                          {usableKeys.length > 0
+                            ? `密钥 · ${usableKeys.length} 个可用`
+                            : "密钥 · 暂无可用"}
+                        </span>
+                        <span className="flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold text-fg-1">
+                          {selectedKey ? (
+                            <>
+                              <span className="truncate">{selectedKey.name}</span>
+                              <span className="shrink-0 font-mono text-[12px] font-normal text-fg-3">
+                                {selectedKey.keyMasked}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="truncate">点击新建 API 密钥</span>
+                          )}
+                        </span>
+                      </span>
+                      {isApplying ? (
+                        <Loader2 className="h-[15px] w-[15px] shrink-0 animate-spin text-fg-3" />
+                      ) : (
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="h-[15px] w-[15px] shrink-0 text-fg-3"
+                        />
+                      )}
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="start"
+                    className="w-[330px] overflow-hidden rounded-[14px] border-border bg-popover p-0 shadow-v7-md"
+                  >
+                    <div className="flex items-center justify-between border-b border-border/70 px-3.5 py-2.5">
+                      <span className="text-[12.5px] font-semibold text-fg-1">
                         API 密钥
-                      </Label>
-                      <span className="text-[12px] text-fg-3">
-                        自动拉取 · {usableKeys.length} 个可用
                       </span>
                       <button
                         type="button"
                         disabled={isCreatingKey || isApplying}
-                        onClick={openCreateKeyDialog}
-                        className="ms-auto inline-flex items-center gap-1 text-[13px] font-medium text-fg-2 transition-colors hover:text-fg-1 disabled:opacity-50"
+                        onClick={() => {
+                          setKeyPopoverOpen(false);
+                          openCreateKeyDialog();
+                        }}
+                        className="inline-flex items-center gap-1 rounded-[7px] px-2 py-1 text-[12px] font-medium text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
                       >
-                        {isCreatingKey ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Plus className="h-3.5 w-3.5" />
-                        )}
+                        <Plus className="h-3.5 w-3.5" />
                         新建密钥
                       </button>
                     </div>
-
-                    <Select
-                      value={
-                        effectiveKeyId != null
-                          ? String(effectiveKeyId)
-                          : undefined
-                      }
-                      onValueChange={(val) => setSelectedKeyId(Number(val))}
-                    >
-                      <SelectTrigger
-                        id="jimu-key-select"
-                        className="h-12 w-full rounded-[12px] border-border bg-surface px-3.5 text-fg-1 hover:bg-subtle"
+                    {usableKeys.length > 0 ? (
+                      <div
+                        role="listbox"
+                        aria-label="API 密钥列表"
+                        className="max-h-[240px] space-y-0.5 overflow-y-auto p-1.5"
                       >
-                        <div className="flex min-w-0 flex-1 items-center gap-3">
-                          <KeyRound className="h-4 w-4 shrink-0 text-fg-3" />
-                          <SelectValue placeholder="选择一个 JiMu 密钥">
-                            {selectedKey && (
-                              <span className="flex min-w-0 items-center gap-2">
-                                <span className="truncate font-semibold text-fg-1">
-                                  {selectedKey.name}
-                                </span>
-                                <span className="shrink-0 font-mono text-[13px] text-fg-2">
-                                  {selectedKey.keyMasked}
-                                </span>
-                                {selectedKey.rateMultiplier != null && (
-                                  <span
-                                    title="计费倍率"
-                                    className="shrink-0 rounded-[6px] bg-subtle px-2 py-[1px] text-[12px] text-fg-2"
-                                  >
-                                    {selectedKey.rateMultiplier}×
+                        {usableKeys.map((item) => {
+                          const selected = item.id === effectiveKeyId;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              onClick={() => void handlePickKey(item.id)}
+                              className={cn(
+                                "flex w-full items-center gap-2 rounded-[9px] px-2.5 py-2 text-left transition-colors",
+                                selected
+                                  ? "bg-subtle text-fg-1"
+                                  : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+                              )}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate text-[13px] font-semibold text-fg-1">
+                                    {item.name}
                                   </span>
-                                )}
-                                {selectedKey.groupName &&
-                                  selectedKey.groupName !==
-                                    selectedKey.name && (
-                                    <span className="hidden max-w-[88px] shrink-0 truncate rounded-[6px] bg-subtle px-2 py-[1px] text-[11px] text-fg-3 xl:inline">
-                                      {selectedKey.groupName}
+                                  {item.rateMultiplier != null && (
+                                    <span className="shrink-0 rounded bg-selected px-1.5 py-[1px] text-[11px] text-fg-2">
+                                      {item.rateMultiplier}×
                                     </span>
                                   )}
-                              </span>
-                            )}
-                          </SelectValue>
-                        </div>
-                      </SelectTrigger>
-                      <SelectContent>
-                        {usableKeys.map((item) => (
-                          <SelectItem key={item.id} value={String(item.id)}>
-                            <div className="flex flex-wrap items-center gap-2.5">
-                              <span className="font-semibold text-fg-1">
-                                {item.name}
-                              </span>
-                              <span className="font-mono text-[13px] text-fg-2">
-                                {item.keyMasked}
-                              </span>
-                              {item.rateMultiplier != null && (
-                                <span
-                                  title="计费倍率"
-                                  className="rounded-[6px] bg-subtle px-2 py-[1px] text-[12px] text-fg-2"
-                                >
-                                  {item.rateMultiplier}×
-                                </span>
+                                  {item.groupName && (
+                                    <span className="truncate rounded bg-selected px-1.5 py-[1px] text-[11px] text-fg-3">
+                                      {item.groupName}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="mt-0.5 font-mono text-[11.5px] text-fg-3">
+                                  {item.keyMasked}
+                                </div>
+                              </div>
+                              {selected && (
+                                <Check className="h-4 w-4 shrink-0 text-[#10B981]" />
                               )}
-                              {item.groupName && (
-                                <span className="rounded-[6px] bg-subtle px-2 py-[1px] text-[11px] text-fg-3">
-                                  {item.groupName}
-                                </span>
-                              )}
-                            </div>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                ) : (
-                  <div className="space-y-3 rounded-[12px] border border-dashed border-border-strong bg-muted/35 p-4">
-                    <div className="flex items-center gap-2 text-[14px] font-medium text-fg-1">
-                      <KeyRound className="h-4 w-4 text-fg-2" />
-                      当前账号下暂无可用 API 密钥
-                    </div>
-                    <p className="m-0 text-[13px] text-fg-3">
-                      点击下方按钮可自动为你创建专属 Codex 密钥并立即应用生效。
-                    </p>
-                    {availableGroups.length > 0 && (
-                      <div className="space-y-1.5">
-                        <Label
-                          htmlFor="jimu-group-select"
-                          className="text-[12px] text-fg-2"
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5 px-3.5 py-4 text-center">
+                        <p className="m-0 text-[12.5px] text-fg-2">
+                          当前账号下暂无可用密钥
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => {
+                            setKeyPopoverOpen(false);
+                            openCreateKeyDialog();
+                          }}
+                          className="h-8 rounded-[8px] bg-inverse px-3 text-[12.5px] font-semibold text-inverse-fg hover:bg-inverse-hover"
                         >
-                          选择分组
-                        </Label>
-                        <Select
-                          value={
-                            selectedGroupId != null
-                              ? String(selectedGroupId)
-                              : undefined
-                          }
-                          onValueChange={(val) =>
-                            setSelectedGroupId(Number(val))
-                          }
-                        >
-                          <SelectTrigger
-                            id="jimu-group-select"
-                            className="h-10 rounded-[10px] border-border bg-surface"
-                          >
-                            <SelectValue placeholder="选择可用分组" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {availableGroups.map((g) => (
-                              <SelectItem key={g.id} value={String(g.id)}>
-                                {formatGroupOptionLabel(g)}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          <Plus className="mr-1 h-3.5 w-3.5" />
+                          新建密钥并应用
+                        </Button>
                       </div>
                     )}
-                  </div>
-                )}
+                  </PopoverContent>
+                </Popover>
+
+                {/* 右侧：模型选择器 */}
+                <Popover
+                  open={modelPopoverOpen}
+                  onOpenChange={setModelPopoverOpen}
+                >
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      aria-haspopup="listbox"
+                      aria-label="选择模型"
+                      disabled={isUpdatingModel}
+                      className="flex h-[46px] min-w-0 items-center gap-2.5 rounded-[11px] border border-border bg-surface px-3 text-left text-fg-1 transition-colors hover:bg-subtle disabled:opacity-60"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[#EDE9FE] text-[#6D28D9] dark:bg-violet-950/70 dark:text-violet-300"
+                      >
+                        <Cpu className="h-[15px] w-[15px]" strokeWidth={2} />
+                      </span>
+                      <span className="min-w-0 flex-1 leading-[1.25]">
+                        <span className="block truncate text-[11.5px] text-fg-3">
+                          {!jimuProvider
+                            ? "模型 · 未初始化"
+                            : selectableModels.length > 0
+                              ? `模型 · ${selectableModels.length} 个可选`
+                              : "模型 · 未配置"}
+                        </span>
+                        <span className="block truncate text-[13.5px] font-semibold text-fg-1">
+                          {activeModelDisplay || "点击获取或添加模型"}
+                        </span>
+                      </span>
+                      {isUpdatingModel ? (
+                        <Loader2 className="h-[15px] w-[15px] shrink-0 animate-spin text-fg-3" />
+                      ) : (
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="h-[15px] w-[15px] shrink-0 text-fg-3"
+                        />
+                      )}
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="end"
+                    className="w-[330px] overflow-hidden rounded-[14px] border-border bg-popover p-0 shadow-v7-md"
+                  >
+                    <div className="flex items-center justify-between border-b border-border/70 px-3.5 py-2.5">
+                      <span className="text-[12.5px] font-semibold text-fg-1">
+                        模型列表
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModelPopoverOpen(false);
+                          setModelsDialogOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-[7px] px-2 py-1 text-[12px] font-medium text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                        获取 / 编辑
+                      </button>
+                    </div>
+                    {selectableModels.length > 0 ? (
+                      <div
+                        role="listbox"
+                        aria-label="模型选项"
+                        className="max-h-[240px] space-y-0.5 overflow-y-auto p-1.5"
+                      >
+                        {selectableModels.map((item) => {
+                          const selected = item.model === activeModelId;
+                          const title = item.displayName?.trim() || item.model;
+                          const contextLabel = formatContextCompact(
+                            item.contextWindow,
+                          );
+                          const reasoningLabel = getCompactReasoningSummary(
+                            item.reasoningLevels,
+                          );
+                          return (
+                            <button
+                              key={item.model}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              onClick={() => void handleSelectModel(item.model)}
+                              className={cn(
+                                "flex w-full items-center gap-2 rounded-[9px] px-2.5 py-2 text-left transition-colors",
+                                selected
+                                  ? "bg-subtle text-fg-1"
+                                  : "text-fg-2 hover:bg-subtle hover:text-fg-1",
+                              )}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="truncate text-[13px] font-semibold text-fg-1">
+                                    {title}
+                                  </span>
+                                  {contextLabel !== "—" && (
+                                    <span className="rounded bg-selected px-1.5 py-[1px] font-mono text-[11px] tabular-nums text-fg-2">
+                                      {contextLabel}
+                                    </span>
+                                  )}
+                                  {reasoningLabel && (
+                                    <span className="rounded bg-selected px-1.5 py-[1px] text-[11px] text-fg-2">
+                                      {reasoningLabel}
+                                    </span>
+                                  )}
+                                </div>
+                                {title !== item.model && (
+                                  <div className="mt-0.5 truncate font-mono text-[11.5px] text-fg-3">
+                                    {item.model}
+                                  </div>
+                                )}
+                              </div>
+                              {selected && (
+                                <Check className="h-4 w-4 shrink-0 text-[#10B981]" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="px-3.5 py-4 text-center text-[12.5px] text-fg-3">
+                        暂未配置可选模型
+                      </div>
+                    )}
+                    <div className="border-t border-border/70 p-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModelPopoverOpen(false);
+                          setModelsDialogOpen(true);
+                        }}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-[8px] py-1.5 text-[12.5px] font-medium text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                        获取或编辑模型列表…
+                      </button>
+                    </div>
+                  </PopoverContent>
+                </Popover>
               </div>
 
-              <div className="min-w-0">
-                <CodexModelQuickField
-                  provider={jimuProvider}
-                  appId={appId}
-                  fetchedModels={fetchedModels}
-                  isFetchingModels={isFetchingModels}
-                  onFetchModels={fetchModels}
-                  onOpenManager={() => setModelsDialogOpen(true)}
-                />
-              </div>
-            </div>
-
-            {/* 底部状态与一键应用条 */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 bg-muted/45 px-6 py-3">
-              {isSelectedKeyCurrentlyApplied ? (
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-success-text" />
-                  <span className="text-[13px] font-medium text-success-text">
-                    已写入本地并生效
-                  </span>
-                  {jimuStatus.appliedKeyMasked && (
-                    <span className="font-mono text-[12.5px] text-fg-2">
-                      {jimuStatus.appliedKeyMasked}
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <>
-                  <span className="text-[13px] text-fg-2">
+              {!isSelectedKeyCurrentlyApplied && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[11px] border border-border/80 bg-muted/45 px-3.5 py-2.5 text-[12.5px]">
+                  <span className="text-fg-2">
                     {usableKeys.length === 0
-                      ? "暂无可用密钥，可直接一键生成专属 Codex 密钥。"
+                      ? "当前账号暂无可用密钥，可直接新建专属 Codex 密钥。"
                       : isJimuActive
-                        ? "已选其他密钥，点击右侧按钮切换并写入本地配置。"
-                        : jimuStatus.appliedKeyMasked
-                          ? `当前使用其他线路 · 本地已存密钥 ${jimuStatus.appliedKeyMasked}`
-                          : "点击右侧按钮将此密钥一键写入 Codex 并启用。"}
+                        ? "已选新密钥，点击右侧按钮立即应用。"
+                        : "当前使用其他线路，点击右侧按钮应用 JiMu 密钥。"}
                   </span>
                   {usableKeys.length > 0 ? (
                     <Button
@@ -730,264 +1117,147 @@ export function CodexDualWorkbench({
                       size="sm"
                       disabled={isApplying || effectiveKeyId == null}
                       onClick={() => void handleOneClickApply()}
-                      className="h-9 gap-1.5 rounded-[10px] bg-inverse px-4 text-[13px] font-semibold text-inverse-fg hover:bg-inverse-hover"
+                      className="h-7 gap-1 rounded-[8px] bg-inverse px-3 text-[12px] font-semibold text-inverse-fg hover:bg-inverse-hover"
                     >
                       {isApplying && (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <Loader2 className="h-3 w-3 animate-spin" />
                       )}
-                      {isJimuActive ? "切换此密钥并应用" : "一键应用到 Codex"}
+                      一键应用
                     </Button>
                   ) : (
                     <Button
                       type="button"
                       size="sm"
                       disabled={isCreatingKey || isApplying}
-                      onClick={() => void handleCreateKey(true)}
-                      className="h-9 gap-1.5 rounded-[10px] bg-inverse px-4 text-[13px] font-semibold text-inverse-fg hover:bg-inverse-hover"
+                      onClick={openCreateKeyDialog}
+                      className="h-7 gap-1 rounded-[8px] bg-inverse px-3 text-[12px] font-semibold text-inverse-fg hover:bg-inverse-hover"
                     >
-                      {(isCreatingKey || isApplying) && (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      )}
-                      一键创建 JiMu 密钥并应用
+                      新建并应用
                     </Button>
                   )}
-                </>
+                </div>
               )}
+            </>
+          ) : (
+            <div className="-mx-[18px] -mb-4 overflow-hidden rounded-b-[16px]">
+              <JimuAuthPanel
+                embedded
+                isJimuLoading={isJimuLoading}
+                jimuStatusError={jimuStatusError}
+                jimuProvider={jimuProvider}
+                isJimuActive={isJimuActive}
+                onSwitch={onSwitch}
+                onOpenWebsite={onOpenWebsite}
+                onOpenModelsDialog={() => setModelsDialogOpen(true)}
+                onAuthSuccess={handleAuthSuccess}
+              />
             </div>
-          </>
+          )
         ) : (
-          <JimuAuthPanel
-            isJimuLoading={isJimuLoading}
-            jimuStatusError={jimuStatusError}
-            jimuProvider={jimuProvider}
-            isJimuActive={isJimuActive}
-            onSwitch={onSwitch}
-            onOpenWebsite={onOpenWebsite}
-            onOpenModelsDialog={() => setModelsDialogOpen(true)}
-            onAuthSuccess={handleAuthSuccess}
-          />
+          <div className="space-y-3">
+            <div className="flex min-h-[46px] flex-wrap items-center gap-3 rounded-[11px] border border-border py-1.5 pe-2 ps-3.5">
+              <div className="min-w-0 flex-1">
+                <span className="text-[13.5px] font-semibold text-fg-1">
+                  {defaultOauthAccount
+                    ? defaultOauthAccount.login
+                    : "使用 ChatGPT 账号"}
+                </span>
+                <span className="ms-2 text-[12.5px] text-fg-3">
+                  {oauthAccounts.length > 0
+                    ? `已接入 ${oauthAccounts.length} 个托管 ChatGPT 账号`
+                    : "Plus / Pro 官方直连，不需要密钥"}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {officialProvider && !isOfficialActive && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => void onSwitch(officialProvider)}
+                    className="h-8 rounded-[8px] bg-inverse px-3 text-[12.5px] font-semibold text-inverse-fg hover:bg-inverse-hover"
+                  >
+                    启用官方线路
+                  </Button>
+                )}
+                <button
+                  type="button"
+                  disabled={isOauthAdding}
+                  onClick={() => addOauthAccount()}
+                  className="flex h-8 items-center gap-1.5 rounded-[8px] bg-subtle px-3 text-[13px] font-semibold text-fg-1 transition-colors hover:bg-selected disabled:opacity-50"
+                >
+                  {isOauthAdding && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  )}
+                  {oauthAccounts.length > 0 ? "添加账号" : "登录账号"}
+                </button>
+              </div>
+            </div>
+
+            {oauthAccounts.length > 1 && (
+              <div className="space-y-1.5">
+                <Label
+                  htmlFor="codex-official-account-select"
+                  className="text-[12px] text-fg-2"
+                >
+                  默认官方账号
+                </Label>
+                <Select
+                  value={defaultOauthAccount?.id}
+                  onValueChange={(val) => setDefaultOauthAccount(val)}
+                  disabled={isSettingDefaultAccount}
+                >
+                  <SelectTrigger
+                    id="codex-official-account-select"
+                    className="h-10 rounded-[10px] border-border bg-surface"
+                  >
+                    <SelectValue placeholder="选择默认官方账号" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {oauthAccounts.map((acc) => (
+                      <SelectItem key={acc.id} value={acc.id}>
+                        {acc.login}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {isOauthPolling && (
+              <div className="flex items-center justify-between gap-2 rounded-[10px] border border-border bg-muted/45 px-3 py-2 text-[13px] text-fg-2">
+                <span className="flex items-center gap-2">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-1" />
+                  正在等待浏览器完成授权
+                  {deviceCode?.user_code ? ` (${deviceCode.user_code})` : ""}...
+                </span>
+                <button
+                  type="button"
+                  onClick={cancelOauth}
+                  className="font-medium text-fg-1 hover:underline"
+                >
+                  取消
+                </button>
+              </div>
+            )}
+
+            {oauthError && !isOauthPolling && (
+              <div className="flex items-center justify-between gap-2 rounded-[10px] bg-danger-soft px-3 py-2 text-[13px] text-danger-text">
+                <span className="truncate">{oauthError}</span>
+                <button
+                  type="button"
+                  onClick={retryOauth}
+                  className="shrink-0 font-medium underline"
+                >
+                  重试
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </section>
 
+      {/* 常用功能：中文界面 & AI 生图 */}
       <CodexEnhancementsSection />
-
-      {/* 其他线路分隔线 */}
-      <div className="mt-1 flex items-center gap-2.5">
-        <span className="text-[12px] font-semibold tracking-[0.06em] text-fg-3">
-          其他线路
-        </span>
-        <span className="h-px flex-1 bg-border" />
-      </div>
-
-      {/* OpenAI Official 卡片 */}
-      <section
-        aria-label="OpenAI Official"
-        className="overflow-hidden rounded-[16px] border border-border bg-surface"
-      >
-        <div className="flex flex-wrap items-center gap-3.5 px-6 py-5">
-          <ProviderIconBox
-            icon="openai"
-            name="OpenAI Official"
-            className="h-11 w-11 rounded-[12px] bg-subtle text-fg-1"
-            fallbackClassName="bg-subtle text-fg-1"
-          />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="m-0 text-[17px] font-semibold tracking-[-0.01em] text-fg-1">
-                OpenAI Official
-              </h2>
-              <span className="rounded-[6px] bg-subtle px-[7px] py-[2px] text-[11px] font-medium text-fg-2">
-                官方
-              </span>
-              {isOfficialActive && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-success-soft px-[9px] py-[2px] text-[12px] font-semibold text-success-text">
-                  <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                  使用中
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                onOpenWebsite(
-                  officialProvider?.websiteUrl || OPENAI_OFFICIAL_URL,
-                )
-              }
-              className="mt-0.5 block max-w-full truncate text-left font-mono text-[12.5px] text-fg-3 underline-offset-[3px] hover:text-fg-1 hover:underline"
-              title={OPENAI_OFFICIAL_URL}
-            >
-              {OPENAI_OFFICIAL_URL}
-            </button>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            {isOfficialActive && officialProvider && onOpenTerminal && (
-              <HoverTip content="在终端中打开 Codex">
-                <button
-                  type="button"
-                  onClick={() => onOpenTerminal(officialProvider)}
-                  aria-label="在终端中打开"
-                  className="flex h-9 w-9 items-center justify-center rounded-[9px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
-                >
-                  <Terminal className="h-[17px] w-[17px]" />
-                </button>
-              </HoverTip>
-            )}
-            {officialProvider && (
-              <HoverTip content="编辑供应商">
-                <button
-                  type="button"
-                  onClick={() => onEdit(officialProvider)}
-                  aria-label="编辑供应商"
-                  className="flex h-9 w-9 items-center justify-center rounded-[9px] text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1"
-                >
-                  <Pencil className="h-4 w-4" />
-                </button>
-              </HoverTip>
-            )}
-          </div>
-        </div>
-
-        <div className="border-t border-border/70 px-6 py-4">
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="min-w-0 flex-1">
-              <div className="text-[14px] font-semibold text-fg-1">
-                {defaultOauthAccount
-                  ? defaultOauthAccount.login
-                  : "本机 ChatGPT / Codex 登录"}
-              </div>
-              <div className="mt-0.5 text-[13px] text-fg-3">
-                {oauthAccounts.length > 0
-                  ? `已接入 ${oauthAccounts.length} 个托管 ChatGPT 账号`
-                  : "复用本地 Codex 官方凭据，或登录新账号"}
-              </div>
-            </div>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isOauthAdding}
-              onClick={() => addOauthAccount()}
-              className="h-[38px] gap-1.5 rounded-[10px] border-border bg-surface px-3.5 text-[13px] font-medium text-fg-1 hover:bg-subtle"
-            >
-              {isOauthAdding ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Plus className="h-3.5 w-3.5" />
-              )}
-              {oauthAccounts.length > 0 ? "添加账号" : "登录账号"}
-            </Button>
-          </div>
-
-          {oauthAccounts.length > 1 && (
-            <div className="mt-3.5 space-y-1.5">
-              <Label
-                htmlFor="codex-official-account-select"
-                className="text-[12px] text-fg-2"
-              >
-                默认官方账号
-              </Label>
-              <Select
-                value={defaultOauthAccount?.id}
-                onValueChange={(val) => setDefaultOauthAccount(val)}
-                disabled={isSettingDefaultAccount}
-              >
-                <SelectTrigger
-                  id="codex-official-account-select"
-                  className="h-10 rounded-[10px] border-border bg-surface"
-                >
-                  <SelectValue placeholder="选择默认官方账号" />
-                </SelectTrigger>
-                <SelectContent>
-                  {oauthAccounts.map((acc) => (
-                    <SelectItem key={acc.id} value={acc.id}>
-                      {acc.login}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
-          {isOauthPolling && (
-            <div className="mt-3 flex items-center justify-between gap-2 rounded-[10px] border border-border bg-muted/45 px-3 py-2 text-[13px] text-fg-2">
-              <span className="flex items-center gap-2">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-1" />
-                正在等待浏览器完成授权
-                {deviceCode?.user_code ? ` (${deviceCode.user_code})` : ""}...
-              </span>
-              <button
-                type="button"
-                onClick={cancelOauth}
-                className="font-medium text-fg-1 hover:underline"
-              >
-                取消
-              </button>
-            </div>
-          )}
-
-          {oauthError && !isOauthPolling && (
-            <div className="mt-3 flex items-center justify-between gap-2 rounded-[10px] bg-danger-soft px-3 py-2 text-[13px] text-danger-text">
-              <span className="truncate">{oauthError}</span>
-              <button
-                type="button"
-                onClick={retryOauth}
-                className="shrink-0 font-medium underline"
-              >
-                重试
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border/70 bg-muted/45 px-6 py-3.5">
-          {officialProvider ? (
-            isOfficialActive ? (
-              <>
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-success-text" />
-                  <span className="text-[13px] font-medium text-success-text">
-                    当前已启用 OpenAI 官方通道 · 使用中
-                  </span>
-                </div>
-                {onOpenTerminal && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onOpenTerminal(officialProvider)}
-                    className="h-[38px] gap-1.5 rounded-[10px] border-border bg-surface px-3.5 text-[13px] font-medium text-fg-1 hover:bg-subtle"
-                  >
-                    <Terminal className="h-3.5 w-3.5" />
-                    打开终端
-                  </Button>
-                )}
-              </>
-            ) : (
-              <>
-                <p className="m-0 flex-1 text-[13px] text-fg-2">
-                  使用 ChatGPT Plus / Pro 或 OpenAI 官方通道直连 Codex，可随时与
-                  JiMu-API 一键互切。
-                </p>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => void onSwitch(officialProvider)}
-                  className="h-[38px] gap-2 rounded-[10px] bg-inverse px-4 text-[13px] font-semibold text-inverse-fg hover:bg-inverse-hover"
-                >
-                  <ArrowLeftRight className="h-3.5 w-3.5" />
-                  切换到 OpenAI 官方
-                </Button>
-              </>
-            )
-          ) : (
-            <p className="m-0 flex-1 text-[13px] text-fg-2">
-              内置 OpenAI 官方配置尚未就绪，请稍候或重启应用。
-            </p>
-          )}
-        </div>
-      </section>
 
       <CodexModelsDialog
         open={modelsDialogOpen}
@@ -998,6 +1268,11 @@ export function CodexDualWorkbench({
         fetchedModels={fetchedModels}
         isFetchingModels={isFetchingModels}
         onFetchModels={fetchModels}
+        onSaved={() => {
+          if (running) {
+            setEnhancementsDirty(true);
+          }
+        }}
       />
 
       <JimuRechargeDialog
