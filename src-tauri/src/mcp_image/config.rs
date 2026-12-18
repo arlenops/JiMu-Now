@@ -13,13 +13,12 @@ pub const LOOPBACK_API_KEY_PLACEHOLDER: &str = "jimu-local-proxy";
 
 pub const IMAGE_MCP_CONFIG_FILENAME: &str = "codex-image-mcp.json";
 pub const DEFAULT_JIMU_IMAGE_BASE_URL: &str = "https://api.jimu88.com/v1";
-const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImageAuthSource {
-    #[default]
     FollowCodex,
+    #[default]
     JimuKey,
     Custom,
 }
@@ -164,13 +163,6 @@ pub(crate) fn sanitize_url_for_error(raw_url: &str, secrets: &[String]) -> Strin
     sanitize_text(&redacted_url, secrets)
 }
 
-fn non_empty_str(val: Option<&toml::Value>) -> Option<String> {
-    val.and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
 fn non_empty_env(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
@@ -279,245 +271,55 @@ fn lookup_jimu_key_in_session_file(key_id: i64) -> Option<String> {
     })
 }
 
-/// 仅从 Codex 本地配置（`$CODEX_HOME/config.toml`、`auth.json`、`OPENAI_API_KEY`）解析请求地址与凭据。
-pub fn resolve_codex_live_endpoint() -> Result<(PathBuf, String, String, bool, Vec<String>), String> {
-    let codex_home = resolve_codex_home_dir();
-    let mut secrets: Vec<String> = Vec::new();
-
-    if let Some(env_openai) = non_empty_env("OPENAI_API_KEY") {
-        secrets.push(env_openai);
-    }
-
-    let config_path = codex_home.join("config.toml");
-    let config_doc: Option<toml::Table> = if config_path.is_file() {
-        let text = std::fs::read_to_string(&config_path)
-            .map_err(|e| format!("Failed to read Codex config.toml: {e}"))?;
-        if text.trim().is_empty() {
-            None
-        } else {
-            let parsed = toml::from_str::<toml::Table>(&text).map_err(|e| {
-                let msg = format!(
-                    "Failed to parse Codex config.toml: {}",
-                    crate::error_for_log(&e.to_string())
-                );
-                sanitize_text(&msg, &secrets)
-            })?;
-            Some(parsed)
-        }
-    } else {
-        None
-    };
-
-    let active_provider_id = config_doc
-        .as_ref()
-        .and_then(|doc| non_empty_str(doc.get("model_provider")));
-
-    let active_provider_table = active_provider_id.as_deref().and_then(|id| {
-        config_doc
-            .as_ref()?
-            .get("model_providers")?
-            .as_table()?
-            .get(id)?
-            .as_table()
-    });
-
-    // 收集配置中可能存在的所有密钥，保证错误路径也会脱敏。
-    if let Some(tbl) = active_provider_table {
-        if let Some(tok) = non_empty_str(tbl.get("experimental_bearer_token")) {
-            secrets.push(tok);
-        }
-        if let Some(env_name) = non_empty_str(tbl.get("env_key")) {
-            if let Some(val) = non_empty_env(&env_name) {
-                secrets.push(val);
-            }
-        }
-    }
-    if let Some(doc) = config_doc.as_ref() {
-        if let Some(tok) = non_empty_str(doc.get("experimental_bearer_token")) {
-            secrets.push(tok);
-        }
-        if let Some(env_name) = non_empty_str(doc.get("env_key")) {
-            if let Some(val) = non_empty_env(&env_name) {
-                secrets.push(val);
-            }
-        }
-    }
-
-    let auth_path = codex_home.join("auth.json");
-    let auth_openai_key: Option<String> = if auth_path.is_file() {
-        let text = std::fs::read_to_string(&auth_path).map_err(|e| {
-            sanitize_text(&format!("Failed to read Codex auth.json: {e}"), &secrets)
-        })?;
-        if text.trim().is_empty() {
-            None
-        } else {
-            let val: serde_json::Value = serde_json::from_str(&text)
-                .map_err(|_| "Failed to parse Codex auth.json".to_string())?;
-            val.get("OPENAI_API_KEY")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| {
-                    let owned = s.to_string();
-                    secrets.push(owned.clone());
-                    owned
-                })
-        }
-    } else {
-        None
-    };
-
-    let raw_base_url = active_provider_table
-        .and_then(|tbl| non_empty_str(tbl.get("base_url")))
-        .or_else(|| {
-            config_doc
-                .as_ref()
-                .and_then(|doc| non_empty_str(doc.get("base_url")))
-        })
-        .or_else(|| {
-            if matches!(active_provider_id.as_deref(), None | Some("openai")) {
-                config_doc
-                    .as_ref()
-                    .and_then(|doc| non_empty_str(doc.get("openai_base_url")))
-            } else {
-                None
-            }
-        })
-        .or_else(|| non_empty_env("OPENAI_BASE_URL"))
-        .unwrap_or_else(|| DEFAULT_OPENAI_BASE_URL.to_string());
-
-    push_url_password_secret(&raw_base_url, &mut secrets);
-
-    let (_, _, _, is_loopback) =
-        normalize_base_url(&raw_base_url).map_err(|e| sanitize_text(&e, &secrets))?;
-
-    let env_key_token = active_provider_table
-        .and_then(|tbl| non_empty_str(tbl.get("env_key")))
-        .or_else(|| {
-            config_doc
-                .as_ref()
-                .and_then(|doc| non_empty_str(doc.get("env_key")))
-        })
-        .and_then(|env_name| non_empty_env(&env_name));
-
-    let bearer_token = active_provider_table
-        .and_then(|tbl| non_empty_str(tbl.get("experimental_bearer_token")))
-        .or_else(|| {
-            config_doc
-                .as_ref()
-                .and_then(|doc| non_empty_str(doc.get("experimental_bearer_token")))
-        });
-
-    let api_key = bearer_token
-        .or(env_key_token)
-        .or(auth_openai_key)
-        .or_else(|| non_empty_env("OPENAI_API_KEY"))
-        .or_else(|| is_loopback.then(|| LOOPBACK_API_KEY_PLACEHOLDER.to_string()))
-        .ok_or_else(|| {
-            "No API key found in Codex config.toml (experimental_bearer_token / env_key), auth.json (OPENAI_API_KEY), or OPENAI_API_KEY environment variable".to_string()
-        })?;
-
-    if api_key != LOOPBACK_API_KEY_PLACEHOLDER {
-        secrets.push(api_key.clone());
-    }
-
-    Ok((codex_home, raw_base_url, api_key, is_loopback, secrets))
-}
-
-/// 每次工具调用时动态读取生图 MCP 独立配置与 Codex `config.toml` / `auth.json` / 环境变量。
+/// 每次工具调用时动态读取 JiMu 生图 MCP 独立配置与会话凭据。
 pub fn resolve_runtime_config() -> Result<ImageApiConfig, String> {
     let stored = load_stored_image_mcp_config()?;
     let model =
         resolve_image_model_with_override(stored.as_ref().and_then(|c| c.model.as_deref()));
 
-    if let Some(cfg) = stored {
-        match cfg.auth_source {
-            ImageAuthSource::JimuKey => {
-                let codex_home = resolve_codex_home_dir();
-                let raw_base_url = normalize_opt_str(cfg.base_url.as_deref())
-                    .unwrap_or_else(|| DEFAULT_JIMU_IMAGE_BASE_URL.to_string());
-                let mut secrets = Vec::new();
-                push_url_password_secret(&raw_base_url, &mut secrets);
+    match stored {
+        Some(cfg) if cfg.auth_source == ImageAuthSource::JimuKey => {
+            let codex_home = resolve_codex_home_dir();
+            #[cfg(not(test))]
+            let raw_base_url = DEFAULT_JIMU_IMAGE_BASE_URL.to_string();
+            #[cfg(test)]
+            let raw_base_url = normalize_opt_str(cfg.base_url.as_deref())
+                .unwrap_or_else(|| DEFAULT_JIMU_IMAGE_BASE_URL.to_string());
 
-                let resolved_key = normalize_opt_str(cfg.api_key.as_deref()).or_else(|| {
-                    cfg.jimu_key_id
-                        .and_then(lookup_jimu_key_in_session_file)
-                });
+            let mut secrets = Vec::new();
+            push_url_password_secret(&raw_base_url, &mut secrets);
 
-                let (base_url, generations_url, edits_url, is_loopback) =
-                    normalize_base_url(&raw_base_url).map_err(|e| sanitize_text(&e, &secrets))?;
+            let resolved_key = normalize_opt_str(cfg.api_key.as_deref()).or_else(|| {
+                cfg.jimu_key_id
+                    .and_then(lookup_jimu_key_in_session_file)
+            });
 
-                let api_key = resolved_key
-                    .or_else(|| is_loopback.then(|| LOOPBACK_API_KEY_PLACEHOLDER.to_string()))
-                    .ok_or_else(|| {
-                        "JiMu image key is missing in image MCP configuration; please re-select your image group key in JiMu_Now".to_string()
-                    })?;
-                if api_key != LOOPBACK_API_KEY_PLACEHOLDER {
-                    secrets.push(api_key.clone());
-                }
+            let (base_url, generations_url, edits_url, is_loopback) =
+                normalize_base_url(&raw_base_url).map_err(|e| sanitize_text(&e, &secrets))?;
 
-                return Ok(ImageApiConfig {
-                    codex_home,
-                    base_url,
-                    generations_url,
-                    edits_url,
-                    api_key,
-                    model,
-                    is_loopback,
-                    secrets,
-                });
-            }
-            ImageAuthSource::Custom => {
-                let codex_home = resolve_codex_home_dir();
-                let mut secrets = Vec::new();
-                if let Some(k) = normalize_opt_str(cfg.api_key.as_deref()) {
-                    secrets.push(k);
-                }
-                let raw_base_url = normalize_opt_str(cfg.base_url.as_deref()).ok_or_else(|| {
-                    "Custom image Base URL is empty in image MCP configuration".to_string()
+            let api_key = resolved_key
+                .or_else(|| is_loopback.then(|| LOOPBACK_API_KEY_PLACEHOLDER.to_string()))
+                .ok_or_else(|| {
+                    "未配置 JiMu 生图分组密钥，请在 JiMu_Now 中点击「AI 生图 -> 设置」选择 JiMu 分组密钥并保存".to_string()
                 })?;
-                push_url_password_secret(&raw_base_url, &mut secrets);
-
-                let (base_url, generations_url, edits_url, is_loopback) =
-                    normalize_base_url(&raw_base_url).map_err(|e| sanitize_text(&e, &secrets))?;
-
-                let api_key = normalize_opt_str(cfg.api_key.as_deref())
-                    .or_else(|| is_loopback.then(|| LOOPBACK_API_KEY_PLACEHOLDER.to_string()))
-                    .ok_or_else(|| {
-                        "Custom image API key is empty in image MCP configuration".to_string()
-                    })?;
-                if api_key != LOOPBACK_API_KEY_PLACEHOLDER && !secrets.contains(&api_key) {
-                    secrets.push(api_key.clone());
-                }
-
-                return Ok(ImageApiConfig {
-                    codex_home,
-                    base_url,
-                    generations_url,
-                    edits_url,
-                    api_key,
-                    model,
-                    is_loopback,
-                    secrets,
-                });
+            if api_key != LOOPBACK_API_KEY_PLACEHOLDER {
+                secrets.push(api_key.clone());
             }
-            ImageAuthSource::FollowCodex => {}
+
+            Ok(ImageApiConfig {
+                codex_home,
+                base_url,
+                generations_url,
+                edits_url,
+                api_key,
+                model,
+                is_loopback,
+                secrets,
+            })
         }
+        _ => Err(
+            "未配置 JiMu 生图分组密钥，请在 JiMu_Now 中点击「AI 生图 -> 设置」选择 JiMu 分组密钥并保存"
+                .to_string(),
+        ),
     }
-
-    let (codex_home, raw_base_url, api_key, is_loopback, secrets) =
-        resolve_codex_live_endpoint()?;
-    let (base_url, generations_url, edits_url, _) =
-        normalize_base_url(&raw_base_url).map_err(|e| sanitize_text(&e, &secrets))?;
-
-    Ok(ImageApiConfig {
-        codex_home,
-        base_url,
-        generations_url,
-        edits_url,
-        api_key,
-        model,
-        is_loopback,
-        secrets,
-    })
 }

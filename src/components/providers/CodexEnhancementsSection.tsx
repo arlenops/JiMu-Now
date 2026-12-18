@@ -28,18 +28,15 @@ interface EnhancementCardProps {
 }
 
 function formatImageSourceSummary(cfg?: CodexImageMcpConfigView): string {
-  if (!cfg) return "模型 chatgpt-image · 跟随 Codex 线路";
+  if (!cfg) return "模型 chatgpt-image · 请选择 JiMu 生图分组密钥";
   const modelText = `模型 ${cfg.model}`;
-  if (cfg.authSource === "jimu_key") {
+  if (cfg.hasApiKey || cfg.jimuKeyId != null) {
     const keyLabel = cfg.jimuGroupName
       ? `${cfg.jimuGroupName}${cfg.jimuKeyName ? ` / ${cfg.jimuKeyName}` : ""}`
       : cfg.jimuKeyName || "已选密钥";
     return `${modelText} · JiMu ${keyLabel}`;
   }
-  if (cfg.authSource === "custom") {
-    return `${modelText} · 自定义接口${cfg.baseUrl ? ` (${cfg.baseUrl})` : ""}`;
-  }
-  return `${modelText} · 跟随 Codex 线路`;
+  return `${modelText} · 请选择 JiMu 生图分组密钥`;
 }
 
 function EnhancementCard({

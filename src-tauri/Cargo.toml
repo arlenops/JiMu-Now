@@ -1,6 +1,6 @@
 [package]
 name = "jimu-now"
-version = "1.0.9"
+version = "1.0.10"
 description = "JiMu_Now - Codex Provider Assistant"
 authors = ["JiMu_Now"]
 license = "MIT"
@@ -111,7 +111,11 @@ libc = "0.2"
 [target.'cfg(target_os = "windows")'.dependencies]
 winreg = "0.52"
 webview2-com = "0.38"
-windows = "0.61"
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Globalization",

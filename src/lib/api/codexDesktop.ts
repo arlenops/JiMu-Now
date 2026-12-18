@@ -21,7 +21,7 @@ export interface CodexImageEnhancementStatus {
   skillDirectory: string;
 }
 
-export type CodexImageAuthSource = "follow_codex" | "jimu_key" | "custom";
+export type CodexImageAuthSource = "jimu_key";
 
 export interface CodexImageMcpConfigView {
   authSource: CodexImageAuthSource;
@@ -41,15 +41,11 @@ export interface SaveCodexImageMcpConfigInput {
   authSource: CodexImageAuthSource;
   model?: string | null;
   jimuKeyId?: number | null;
-  baseUrl?: string | null;
-  apiKey?: string | null;
 }
 
 export interface FetchCodexImageModelsInput {
   authSource: CodexImageAuthSource;
   jimuKeyId?: number | null;
-  baseUrl?: string | null;
-  apiKey?: string | null;
 }
 
 export const codexDesktopApi = {

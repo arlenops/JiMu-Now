@@ -20,6 +20,9 @@ const OFFICIAL_CODEX_BUNDLE_ID: &str = "com.openai.codex";
 const PREFERRED_CDP_PORT: u16 = 9222;
 const STOP_GRACEFUL_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_KILL_TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(target_os = "windows")]
+const LAUNCH_PID_WAIT_TIMEOUT: Duration = Duration::from_secs(8);
+#[cfg(not(target_os = "windows"))]
 const LAUNCH_PID_WAIT_TIMEOUT: Duration = Duration::from_secs(4);
 const CDP_ATTACH_TIMEOUT: Duration = Duration::from_secs(25);
 
@@ -46,6 +49,12 @@ pub(crate) struct DiscoveredCodexApp {
     pub executable_path: PathBuf,
     #[cfg_attr(not(any(windows, test)), allow(dead_code))]
     pub is_msix: bool,
+    /// MSIX AppUserModelId（`<PackageFamilyName>!<AppId>`），用于 `IApplicationActivationManager` 激活。
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    pub msix_aumid: Option<String>,
+    /// `AppxManifest.xml` 中声明的 `ExecutionAlias` 文件名列表。
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    pub msix_execution_aliases: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -729,6 +738,8 @@ pub(crate) fn discover_macos_codex_in_dirs(dirs: &[PathBuf]) -> Option<Discovere
                 display_path: bundle_path,
                 executable_path,
                 is_msix: false,
+                msix_aumid: None,
+                msix_execution_aliases: Vec::new(),
             });
         }
     }
@@ -955,6 +966,370 @@ fn normalize_win_path_key(path: &str) -> String {
 }
 
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn windows_path_file_name(raw: &str) -> Option<&str> {
+    raw.trim()
+        .rsplit(['\\', '/'])
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) struct WindowsMsixPackageInfo {
+    pub install_location: PathBuf,
+    pub package_family_name: String,
+    pub app_id: Option<String>,
+    pub manifest_executable: Option<String>,
+    pub execution_aliases: Vec<String>,
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+impl WindowsMsixPackageInfo {
+    pub(crate) fn aumid(&self) -> Option<String> {
+        let pfn = self.package_family_name.trim();
+        if pfn.is_empty() {
+            return None;
+        }
+        let app_id = self
+            .app_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("App");
+        Some(format!("{pfn}!{app_id}"))
+    }
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn push_unique_alias(aliases: &mut Vec<String>, seen: &mut std::collections::HashSet<String>, raw: &str) {
+    if let Some(name) = windows_path_file_name(raw) {
+        let key = name.to_ascii_lowercase();
+        if seen.insert(key) {
+            aliases.push(name.to_string());
+        }
+    }
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn parse_windows_msix_discovery_output(output: &str) -> Vec<WindowsMsixPackageInfo> {
+    let mut results = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.splitn(5, '|');
+        let Some(install_raw) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let pfn = parts.next().map(str::trim).unwrap_or_default().to_string();
+        let app_id = parts
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let manifest_executable = parts
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let aliases_csv = parts.next().unwrap_or_default();
+
+        let mut aliases = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for item in aliases_csv.split(',') {
+            push_unique_alias(&mut aliases, &mut seen, item);
+        }
+
+        results.push(WindowsMsixPackageInfo {
+            install_location: PathBuf::from(install_raw),
+            package_family_name: pfn,
+            app_id,
+            manifest_executable,
+            execution_aliases: aliases,
+        });
+    }
+    results
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn strip_xml_comments(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 4..];
+        if let Some(end) = after.find("-->") {
+            rest = &after[end + 3..];
+        } else {
+            return out;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn find_xml_tag_end(s: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    for (idx, ch) in s.char_indices() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '>' {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn unescape_xml_attr(raw: &str) -> String {
+    raw.replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn extract_xml_attr(tag: &str, attr_name: &str) -> Option<String> {
+    let mut i = 0;
+    let bytes = tag.as_bytes();
+    if bytes.first() == Some(&b'<') {
+        i = 1;
+        while i < tag.len() {
+            let ch = tag[i..].chars().next()?;
+            if ch.is_ascii_whitespace() || ch == '>' || ch == '/' {
+                break;
+            }
+            i += ch.len_utf8();
+        }
+    }
+
+    while i < tag.len() {
+        while i < tag.len() {
+            let ch = tag[i..].chars().next()?;
+            if !ch.is_ascii_whitespace() {
+                break;
+            }
+            i += ch.len_utf8();
+        }
+        if i >= tag.len() {
+            break;
+        }
+        let ch = tag[i..].chars().next()?;
+        if ch == '>' || ch == '/' {
+            break;
+        }
+
+        let name_start = i;
+        while i < tag.len() {
+            let c = tag[i..].chars().next()?;
+            if c.is_ascii_whitespace() || c == '=' || c == '>' || c == '/' {
+                break;
+            }
+            i += c.len_utf8();
+        }
+        let name = &tag[name_start..i];
+
+        while i < tag.len() {
+            let c = tag[i..].chars().next()?;
+            if !c.is_ascii_whitespace() {
+                break;
+            }
+            i += c.len_utf8();
+        }
+        if i >= tag.len() || tag[i..].chars().next() != Some('=') {
+            continue;
+        }
+        i += 1;
+
+        while i < tag.len() {
+            let c = tag[i..].chars().next()?;
+            if !c.is_ascii_whitespace() {
+                break;
+            }
+            i += c.len_utf8();
+        }
+        if i >= tag.len() {
+            break;
+        }
+
+        let quote_char = tag[i..].chars().next()?;
+        let val = if quote_char == '"' || quote_char == '\'' {
+            i += 1;
+            let val_start = i;
+            let mut val_end = tag.len();
+            while i < tag.len() {
+                let c = tag[i..].chars().next()?;
+                if c == quote_char {
+                    val_end = i;
+                    i += 1;
+                    break;
+                }
+                i += c.len_utf8();
+            }
+            &tag[val_start..val_end]
+        } else {
+            let val_start = i;
+            while i < tag.len() {
+                let c = tag[i..].chars().next()?;
+                if c.is_ascii_whitespace() || c == '>' || c == '/' {
+                    break;
+                }
+                i += c.len_utf8();
+            }
+            &tag[val_start..i]
+        };
+
+        if name == attr_name {
+            let trimmed = unescape_xml_attr(val).trim().to_string();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+            return None;
+        }
+    }
+
+    None
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn parse_appx_manifest_metadata(
+    xml: &str,
+) -> (Option<String>, Option<String>, Vec<String>) {
+    let clean = strip_xml_comments(xml);
+    let mut app_id: Option<String> = None;
+    let mut manifest_exe: Option<String> = None;
+    let mut saw_application = false;
+    let mut aliases = Vec::new();
+    let mut seen_aliases = std::collections::HashSet::new();
+
+    let mut pos = 0;
+    while let Some(rel) = clean[pos..].find('<') {
+        let lt_pos = pos + rel;
+        let after_lt = &clean[lt_pos + 1..];
+        let tag_name_end = after_lt
+            .char_indices()
+            .find(|(_, c)| c.is_ascii_whitespace() || *c == '>' || *c == '/')
+            .map(|(idx, _)| idx)
+            .unwrap_or(after_lt.len());
+        let tag_name = &after_lt[..tag_name_end];
+
+        let Some(tag_end_rel) = find_xml_tag_end(&clean[lt_pos..]) else {
+            break;
+        };
+        let tag = &clean[lt_pos..=lt_pos + tag_end_rel];
+        pos = lt_pos + tag_end_rel + 1;
+
+        if tag_name.is_empty()
+            || tag_name.starts_with('/')
+            || tag_name.starts_with('!')
+            || tag_name.starts_with('?')
+        {
+            continue;
+        }
+
+        if !saw_application && (tag_name == "Application" || tag_name.ends_with(":Application")) {
+            saw_application = true;
+            app_id = extract_xml_attr(tag, "Id");
+            manifest_exe = extract_xml_attr(tag, "Executable");
+        } else if tag_name == "ExecutionAlias" || tag_name.ends_with(":ExecutionAlias") {
+            if let Some(alias_raw) = extract_xml_attr(tag, "Alias") {
+                push_unique_alias(&mut aliases, &mut seen_aliases, &alias_raw);
+            }
+        }
+    }
+
+    (app_id, manifest_exe, aliases)
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn collect_windows_execution_alias_candidates(
+    local_app_data: &Path,
+    exe_path: &Path,
+    manifest_aliases: &[String],
+) -> Vec<PathBuf> {
+    let win_apps_dir = local_app_data.join("Microsoft").join("WindowsApps");
+    let excluded_key = normalize_win_path_key(&exe_path.to_string_lossy());
+    let mut candidates = Vec::new();
+    let mut seen_names = std::collections::HashSet::new();
+
+    let mut try_push = |raw_name: &str| {
+        let Some(name) = windows_path_file_name(raw_name) else {
+            return;
+        };
+        if !seen_names.insert(name.to_ascii_lowercase()) {
+            return;
+        }
+        let candidate = win_apps_dir.join(name);
+        if normalize_win_path_key(&candidate.to_string_lossy()) == excluded_key {
+            return;
+        }
+        candidates.push(candidate);
+    };
+
+    for alias in manifest_aliases {
+        try_push(alias);
+    }
+    let exe_str = exe_path.to_string_lossy();
+    if let Some(exe_name) = windows_path_file_name(&exe_str) {
+        try_push(exe_name);
+    }
+    try_push("Codex.exe");
+    try_push("ChatGPT.exe");
+
+    candidates
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn join_windows_args(args: &[String]) -> String {
+    let mut out = String::new();
+    for (idx, arg) in args.iter().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        let needs_quotes = arg.is_empty()
+            || arg
+                .chars()
+                .any(|c| c == ' ' || c == '\t' || c == '\n' || c == '\x0b' || c == '"');
+        if !needs_quotes {
+            out.push_str(arg);
+            continue;
+        }
+        out.push('"');
+        let mut backslashes = 0usize;
+        for ch in arg.chars() {
+            if ch == '\\' {
+                backslashes += 1;
+            } else if ch == '"' {
+                for _ in 0..(backslashes * 2 + 1) {
+                    out.push('\\');
+                }
+                out.push('"');
+                backslashes = 0;
+            } else {
+                for _ in 0..backslashes {
+                    out.push('\\');
+                }
+                out.push(ch);
+                backslashes = 0;
+            }
+        }
+        for _ in 0..(backslashes * 2) {
+            out.push('\\');
+        }
+        out.push('"');
+    }
+    out
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
 fn is_excluded_windows_path(lower_path: &str) -> bool {
     lower_path.contains("\\.codex\\plugins")
         || lower_path.contains("chatgpt for chrome")
@@ -1058,19 +1433,56 @@ fn run_powershell_hidden(script: &str) -> Result<String, AppError> {
 }
 
 #[cfg(target_os = "windows")]
+fn windows_path_exists_or_reparse(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok() || path.exists()
+}
+
+#[cfg(target_os = "windows")]
 fn discover_windows_msix_codex() -> Option<DiscoveredCodexApp> {
     let stdout = run_powershell_hidden(
-        "(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty InstallLocation)",
+        r#"Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue | ForEach-Object { $loc = $_.InstallLocation; $pfn = $_.PackageFamilyName; $appId = ''; $exe = ''; $aliases = @(); try { $m = Get-AppxPackageManifest -Package $_.PackageFullName -ErrorAction SilentlyContinue; if ($m -and $m.Package -and $m.Package.Applications -and $m.Package.Applications.Application) { $app = @($m.Package.Applications.Application)[0]; if ($app) { $appId = [string]$app.Id; $exe = [string]$app.Executable } }; if ($m) { $nodes = $m.SelectNodes("//*[local-name()='ExecutionAlias']/@Alias"); if ($nodes) { $aliases = @($nodes | ForEach-Object { [string]$_.Value } | Where-Object { $_ }) } } } catch {}; "$loc|$pfn|$appId|$exe|$($aliases -join ',')" }"#,
     )
     .ok()?;
 
-    for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let loc = PathBuf::from(line);
-        if let Some(exe) = resolve_windows_app_from_install_dir(&loc) {
+    for mut pkg in parse_windows_msix_discovery_output(&stdout) {
+        if pkg.app_id.is_none()
+            || pkg.manifest_executable.is_none()
+            || pkg.execution_aliases.is_empty()
+        {
+            if let Ok(xml) = std::fs::read_to_string(pkg.install_location.join("AppxManifest.xml"))
+            {
+                let (parsed_app_id, parsed_exe, parsed_aliases) = parse_appx_manifest_metadata(&xml);
+                if pkg.app_id.is_none() {
+                    pkg.app_id = parsed_app_id;
+                }
+                if pkg.manifest_executable.is_none() {
+                    pkg.manifest_executable = parsed_exe;
+                }
+                if pkg.execution_aliases.is_empty() {
+                    pkg.execution_aliases = parsed_aliases;
+                }
+            }
+        }
+
+        let aumid = pkg.aumid();
+        let exe = resolve_windows_app_from_install_dir(&pkg.install_location)
+            .or_else(|| {
+                pkg.manifest_executable
+                    .as_deref()
+                    .map(|rel| pkg.install_location.join(rel.replace('/', "\\")))
+            })
+            .or_else(|| {
+                (!pkg.package_family_name.trim().is_empty())
+                    .then(|| pkg.install_location.join("app").join("Codex.exe"))
+            });
+
+        if let Some(exe) = exe {
             return Some(DiscoveredCodexApp {
                 display_path: exe.clone(),
                 executable_path: exe,
                 is_msix: true,
+                msix_aumid: aumid,
+                msix_execution_aliases: pkg.execution_aliases,
             });
         }
     }
@@ -1119,6 +1531,8 @@ fn discover_windows_uninstall_registry() -> Option<DiscoveredCodexApp> {
                         display_path: exe.clone(),
                         executable_path: exe,
                         is_msix,
+                        msix_aumid: None,
+                        msix_execution_aliases: Vec::new(),
                     });
                 }
             }
@@ -1131,6 +1545,8 @@ fn discover_windows_uninstall_registry() -> Option<DiscoveredCodexApp> {
                             display_path: exe.clone(),
                             executable_path: exe,
                             is_msix,
+                            msix_aumid: None,
+                            msix_execution_aliases: Vec::new(),
                         });
                     }
                 }
@@ -1162,16 +1578,20 @@ fn discover_official_codex() -> Option<DiscoveredCodexApp> {
                     display_path: exe.clone(),
                     executable_path: exe,
                     is_msix: false,
+                    msix_aumid: None,
+                    msix_execution_aliases: Vec::new(),
                 });
             }
         }
 
         let windows_apps_alias = base.join("Microsoft").join("WindowsApps").join("Codex.exe");
-        if windows_apps_alias.exists() {
+        if windows_path_exists_or_reparse(&windows_apps_alias) {
             return Some(DiscoveredCodexApp {
                 display_path: windows_apps_alias.clone(),
                 executable_path: windows_apps_alias,
                 is_msix: true,
+                msix_aumid: None,
+                msix_execution_aliases: Vec::new(),
             });
         }
     }
@@ -1250,51 +1670,272 @@ fn stop_codex_processes_blocking(app: &DiscoveredCodexApp) -> Result<(), AppErro
 }
 
 #[cfg(target_os = "windows")]
+fn to_wide_null(s: &str) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    std::ffi::OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+#[cfg(target_os = "windows")]
+struct ComInitGuard {
+    should_uninitialize: bool,
+}
+
+#[cfg(target_os = "windows")]
+impl ComInitGuard {
+    fn new() -> Result<Self, String> {
+        use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+
+        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        match hr.ok() {
+            Ok(()) => Ok(Self {
+                should_uninitialize: true,
+            }),
+            Err(_) if hr == RPC_E_CHANGED_MODE => Ok(Self {
+                should_uninitialize: false,
+            }),
+            Err(err) => Err(format!("CoInitializeEx 失败: {err}")),
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for ComInitGuard {
+    fn drop(&mut self) {
+        if self.should_uninitialize {
+            unsafe {
+                windows::Win32::System::Com::CoUninitialize();
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn activate_msix_app_via_com(aumid: &str, args: &[String]) -> Result<u32, String> {
+    use windows::core::{IUnknown, HSTRING, PCWSTR};
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    use windows::Win32::UI::Shell::{
+        ApplicationActivationManager, IApplicationActivationManager, AO_NONE,
+    };
+
+    let _com_guard = ComInitGuard::new()?;
+    let manager: IApplicationActivationManager =
+        unsafe { CoCreateInstance(&ApplicationActivationManager, None::<&IUnknown>, CLSCTX_ALL) }
+            .map_err(|e| format!("创建 IApplicationActivationManager 失败: {e}"))?;
+
+    let aumid_h = HSTRING::from(aumid);
+    let joined_args = join_windows_args(args);
+    let args_h = (!joined_args.is_empty()).then(|| HSTRING::from(joined_args.as_str()));
+
+    let pid = unsafe {
+        match args_h.as_ref() {
+            Some(arg_str) => manager.ActivateApplication(&aumid_h, arg_str, AO_NONE),
+            None => manager.ActivateApplication(&aumid_h, PCWSTR::null(), AO_NONE),
+        }
+    }
+    .map_err(|e| format!("ActivateApplication({aumid}) 失败: {e}"))?;
+
+    Ok(pid)
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_via_shell_execute(
+    target: &str,
+    args: &[String],
+    working_dir: Option<&Path>,
+) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let op_wide = to_wide_null("open");
+    let target_wide = to_wide_null(target);
+    let joined_args = join_windows_args(args);
+    let args_wide = (!joined_args.is_empty()).then(|| to_wide_null(&joined_args));
+    let dir_wide = working_dir.map(|dir| to_wide_null(&dir.to_string_lossy()));
+
+    let hinst = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op_wide.as_ptr(),
+            target_wide.as_ptr(),
+            args_wide.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+            dir_wide.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+            SW_SHOWNORMAL,
+        )
+    };
+
+    let code = hinst as isize;
+    if code > 32 {
+        Ok(())
+    } else {
+        let os_err = std::io::Error::last_os_error();
+        Err(format!("ShellExecuteW 返回 {code} ({os_err})"))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_windows_command_raw(program: &Path, args: &[String]) -> Result<(), std::io::Error> {
+    use std::os::windows::process::CommandExt;
+
+    Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+}
+
+#[cfg(target_os = "windows")]
+fn spawn_windows_msix_codex_blocking(
+    app: &DiscoveredCodexApp,
+    args: &[String],
+) -> Result<(), AppError> {
+    use std::os::windows::process::CommandExt;
+
+    let mut attempts = Vec::new();
+
+    // 1. 首选官方 MSIX COM 激活：无需直接访问受保护 WindowsApps 文件，且原生支持传递命令行参数。
+    if let Some(aumid) = app.msix_aumid.as_deref() {
+        match activate_msix_app_via_com(aumid, args) {
+            Ok(pid) => {
+                log::debug!(
+                    "已通过 IApplicationActivationManager 启动 Codex (AUMID={aumid}, pid={pid})"
+                );
+                return Ok(());
+            }
+            Err(err) => {
+                log::warn!("COM 激活 Codex 失败 (AUMID={aumid}): {err}");
+                attempts.push(format!("COM激活({aumid}): {err}"));
+            }
+        }
+    }
+
+    // 2. 尝试 %LOCALAPPDATA%\Microsoft\WindowsApps 下的执行别名。
+    let mut alias_candidates = Vec::new();
+    let mut seen_alias_keys = std::collections::HashSet::new();
+    let mut push_alias_candidate = |path: PathBuf| {
+        let key = normalize_win_path_key(&path.to_string_lossy());
+        if seen_alias_keys.insert(key) {
+            alias_candidates.push(path);
+        }
+    };
+
+    if normalize_win_path_key(&app.executable_path.to_string_lossy())
+        .contains("\\microsoft\\windowsapps\\")
+    {
+        push_alias_candidate(app.executable_path.clone());
+    }
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        for candidate in collect_windows_execution_alias_candidates(
+            Path::new(&local_app_data),
+            &app.executable_path,
+            &app.msix_execution_aliases,
+        ) {
+            push_alias_candidate(candidate);
+        }
+    }
+
+    for alias in alias_candidates {
+        if !windows_path_exists_or_reparse(&alias) {
+            continue;
+        }
+        match spawn_windows_command_raw(&alias, args) {
+            Ok(()) => return Ok(()),
+            Err(err) => attempts.push(format!("执行别名({}): {err}", alias.display())),
+        }
+        match spawn_via_shell_execute(&alias.to_string_lossy(), args, alias.parent()) {
+            Ok(()) => return Ok(()),
+            Err(err) => attempts.push(format!("ShellExecute别名({}): {err}", alias.display())),
+        }
+    }
+
+    // 3. 兜底通过 shell:AppsFolder\<AUMID> 拉起。
+    if let Some(aumid) = app.msix_aumid.as_deref() {
+        let apps_folder_target = format!("shell:AppsFolder\\{aumid}");
+        match spawn_via_shell_execute(&apps_folder_target, args, None) {
+            Ok(()) => return Ok(()),
+            Err(err) => attempts.push(format!("ShellExecute(AppsFolder): {err}")),
+        }
+
+        match Command::new("explorer.exe")
+            .arg(&apps_folder_target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+        {
+            Ok(_) => {
+                if !args.is_empty() {
+                    log::warn!(
+                        "已通过 explorer.exe shell:AppsFolder 兜底启动 Codex，启动参数未能透传: {}",
+                        join_windows_args(args)
+                    );
+                }
+                return Ok(());
+            }
+            Err(err) => attempts.push(format!("explorer(AppsFolder): {err}")),
+        }
+    }
+
+    // 4. 仅当路径不在受保护 Program Files\WindowsApps 下时，尝试直接启动原路径。
+    let exe_key = normalize_win_path_key(&app.executable_path.to_string_lossy());
+    if !exe_key.contains("\\program files\\windowsapps\\") {
+        match spawn_via_shell_execute(
+            &app.executable_path.to_string_lossy(),
+            args,
+            app.executable_path.parent(),
+        ) {
+            Ok(()) => return Ok(()),
+            Err(err) => attempts.push(format!("ShellExecute({}): {err}", app.executable_path.display())),
+        }
+        match spawn_windows_command_raw(&app.executable_path, args) {
+            Ok(()) => return Ok(()),
+            Err(err) => attempts.push(format!("直接启动({}): {err}", app.executable_path.display())),
+        }
+    }
+
+    let detail = if attempts.is_empty() {
+        "未找到可用的 MSIX 激活入口或执行别名".to_string()
+    } else {
+        attempts.join("; ")
+    };
+    Err(AppError::Message(format!(
+        "启动 Codex 失败（MSIX 激活均未成功）: {detail}"
+    )))
+}
+
+#[cfg(target_os = "windows")]
 fn spawn_codex_process_blocking(
     app: &DiscoveredCodexApp,
     cdp_port: Option<u16>,
     chinese_ui: bool,
 ) -> Result<(), AppError> {
-    use std::os::windows::process::CommandExt;
-
     let args = build_windows_launch_args(cdp_port, chinese_ui);
-    let mut cmd = Command::new(&app.executable_path);
-    cmd.args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW);
 
-    match cmd.spawn() {
-        Ok(_) => Ok(()),
-        Err(err) if app.is_msix && err.kind() == std::io::ErrorKind::PermissionDenied => {
-            // 若直接启动 WindowsApps 内部可执行文件受 ACL/包容器限制，回退到 WindowsApps 执行别名。
-            if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-                let exe_name = app
-                    .executable_path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("Codex.exe");
-                let alias = PathBuf::from(local_app_data)
-                    .join("Microsoft")
-                    .join("WindowsApps")
-                    .join(exe_name);
-                if alias.exists() && alias != app.executable_path {
-                    let mut fallback = Command::new(&alias);
-                    fallback
-                        .args(&args)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .creation_flags(CREATE_NO_WINDOW);
-                    if fallback.spawn().is_ok() {
-                        return Ok(());
-                    }
-                }
+    if app.is_msix {
+        return spawn_windows_msix_codex_blocking(app, &args);
+    }
+
+    match spawn_windows_command_raw(&app.executable_path, &args) {
+        Ok(()) => Ok(()),
+        Err(spawn_err) => {
+            match spawn_via_shell_execute(
+                &app.executable_path.to_string_lossy(),
+                &args,
+                app.executable_path.parent(),
+            ) {
+                Ok(()) => Ok(()),
+                Err(shell_err) => Err(AppError::Message(format!(
+                    "启动 Codex 失败: {spawn_err}；ShellExecute 回退也失败: {shell_err}"
+                ))),
             }
-            Err(AppError::Message(format!("启动 Codex 失败: {err}")))
         }
-        Err(err) => Err(AppError::Message(format!("启动 Codex 失败: {err}"))),
     }
 }
 
@@ -1585,5 +2226,114 @@ mod tests {
             assert_ne!(port, PREFERRED_CDP_PORT);
         }
         drop(occupied);
+    }
+
+    #[test]
+    fn windows_msix_discovery_and_manifest_parsing() {
+        let output = "\n  \n|OpenAI.Codex_missingloc|App|app\\Codex.exe|\nC:\\Program Files\\WindowsApps\\OpenAI.Codex_1.0.0_x64__2p2nqsd0c76g0|OpenAI.Codex_2p2nqsd0c76g0||app\\Codex.exe|Codex.exe, dir\\codex.exe, ChatGPT.exe\n";
+        let pkgs = parse_windows_msix_discovery_output(output);
+        assert_eq!(pkgs.len(), 1);
+        assert_eq!(
+            pkgs[0].install_location,
+            PathBuf::from(r"C:\Program Files\WindowsApps\OpenAI.Codex_1.0.0_x64__2p2nqsd0c76g0")
+        );
+        assert_eq!(pkgs[0].package_family_name, "OpenAI.Codex_2p2nqsd0c76g0");
+        assert_eq!(pkgs[0].app_id, None);
+        assert_eq!(
+            pkgs[0].manifest_executable.as_deref(),
+            Some(r"app\Codex.exe")
+        );
+        assert_eq!(
+            pkgs[0].execution_aliases,
+            vec!["Codex.exe".to_string(), "ChatGPT.exe".to_string()]
+        );
+        assert_eq!(
+            pkgs[0].aumid().as_deref(),
+            Some("OpenAI.Codex_2p2nqsd0c76g0!App")
+        );
+
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5">
+  <!-- <Applications><Application Id="CommentedOut" Executable="bad.exe"/></Applications> -->
+  <Applications>
+    <Application Id='CodexMain' Executable="app\Codex.exe" EntryPoint="Windows.FullTrustApplication">
+      <Extensions>
+        <uap5:Extension Category="windows.appExecutionAlias">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="sub\CodexAlias.exe" />
+            <ExecutionAlias Alias="codexalias.exe"/>
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+        <desktop:ExecutionAlias Alias='ChatGPT &amp; Codex.exe' />
+      </Extensions>
+    </Application>
+    <Application Id="SecondaryApp" Executable="app\Other.exe" />
+  </Applications>
+</Package>"#;
+
+        let (app_id, manifest_exe, aliases) = parse_appx_manifest_metadata(xml);
+        assert_eq!(app_id.as_deref(), Some("CodexMain"));
+        assert_eq!(manifest_exe.as_deref(), Some(r"app\Codex.exe"));
+        assert_eq!(
+            aliases,
+            vec![
+                "CodexAlias.exe".to_string(),
+                "ChatGPT & Codex.exe".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn windows_execution_alias_candidates_and_arg_joining() {
+        let local_app_data = Path::new("/Users/test/AppData/Local");
+        let exe_in_windows_apps = Path::new(
+            r"C:\Program Files\WindowsApps\OpenAI.Codex_1.0.0_x64__2p2nqsd0c76g0\app\Codex.exe",
+        );
+        let candidates = collect_windows_execution_alias_candidates(
+            local_app_data,
+            exe_in_windows_apps,
+            &[
+                r"..\..\evil\CustomCodex.exe".to_string(),
+                "customcodex.exe".to_string(),
+            ],
+        );
+        let win_apps_dir = local_app_data.join("Microsoft").join("WindowsApps");
+        assert_eq!(
+            candidates,
+            vec![
+                win_apps_dir.join("CustomCodex.exe"),
+                win_apps_dir.join("Codex.exe"),
+                win_apps_dir.join("ChatGPT.exe"),
+            ]
+        );
+
+        // 若传入的 exe_path 本身就是执行别名路径，应从候选中排除避免重复尝试
+        let self_alias = win_apps_dir.join("Codex.exe");
+        let filtered = collect_windows_execution_alias_candidates(
+            local_app_data,
+            &self_alias,
+            &["Codex.exe".to_string(), "ChatGPT.exe".to_string()],
+        );
+        assert_eq!(filtered, vec![win_apps_dir.join("ChatGPT.exe")]);
+
+        assert_eq!(join_windows_args(&[]), "");
+        assert_eq!(
+            join_windows_args(&[
+                "--remote-debugging-port=9222".to_string(),
+                "--remote-debugging-address=127.0.0.1".to_string(),
+                "--lang=zh-CN".to_string(),
+            ]),
+            "--remote-debugging-port=9222 --remote-debugging-address=127.0.0.1 --lang=zh-CN"
+        );
+        assert_eq!(
+            join_windows_args(&[
+                "plain".to_string(),
+                "".to_string(),
+                "with space".to_string(),
+                r#"say "hi"\"#.to_string(),
+            ]),
+            r#"plain "" "with space" "say \"hi\"\\""#
+        );
     }
 }

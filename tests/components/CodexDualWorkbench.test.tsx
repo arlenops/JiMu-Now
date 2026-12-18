@@ -1008,12 +1008,10 @@ describe("CodexDualWorkbench", () => {
       authSource: string;
       model?: string | null;
       jimuKeyId?: number | null;
-      baseUrl?: string | null;
     }> = [];
     let fetchPayloads: Array<{
       authSource: string;
       jimuKeyId?: number | null;
-      baseUrl?: string | null;
     }> = [];
 
     server.use(
@@ -1070,7 +1068,7 @@ describe("CodexDualWorkbench", () => {
       ),
       http.post(`${TAURI_ENDPOINT}/fetch_codex_image_models`, async ({ request }) => {
         const { input } = (await request.json()) as {
-          input: { authSource: string; jimuKeyId?: number | null; baseUrl?: string | null };
+          input: { authSource: string; jimuKeyId?: number | null };
         };
         fetchPayloads.push(input);
         return HttpResponse.json([
@@ -1085,19 +1083,18 @@ describe("CodexDualWorkbench", () => {
             authSource: string;
             model?: string | null;
             jimuKeyId?: number | null;
-            baseUrl?: string | null;
           };
         };
         savedPayloads.push(input);
         return HttpResponse.json({
-          authSource: input.authSource,
+          authSource: "jimu_key",
           model: input.model || "chatgpt-image",
           defaultModel: "chatgpt-image",
           jimuKeyId: input.jimuKeyId ?? null,
           jimuKeyName: "image-dedicated",
           jimuGroupId: 8,
           jimuGroupName: "生图专线",
-          baseUrl: input.baseUrl ?? "https://api.jimu88.com/v1",
+          baseUrl: "https://api.jimu88.com/v1",
           apiKeyMasked: "sk-img...9999",
           hasApiKey: true,
           configPath: "/tmp/.jimu-now/codex-image-mcp.json",
@@ -1107,15 +1104,21 @@ describe("CodexDualWorkbench", () => {
 
     renderWorkbench();
 
-    await screen.findByTitle("模型 chatgpt-image · 跟随 Codex 线路");
+    await screen.findByTitle("模型 chatgpt-image · 请选择 JiMu 生图分组密钥");
 
     await user.click(screen.getByRole("button", { name: "设置" }));
     const dialog = await screen.findByRole("dialog");
     expect(
       within(dialog).getByText("生图 MCP 模型与密钥配置"),
     ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole("tab", { name: "自定义接口" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole("tab", { name: "跟随 Codex 线路" }),
+    ).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/Base URL/i)).not.toBeInTheDocument();
 
-    await user.click(within(dialog).getByRole("tab", { name: "JiMu 分组密钥" }));
     const keyTrigger = await within(dialog).findByRole("combobox", {
       name: "选择 JiMu 分组密钥",
     });
@@ -1128,8 +1131,8 @@ describe("CodexDualWorkbench", () => {
     expect(fetchPayloads[0]).toMatchObject({
       authSource: "jimu_key",
       jimuKeyId: 202,
-      baseUrl: "https://api.jimu88.com/v1",
     });
+    expect(fetchPayloads[0]).not.toHaveProperty("baseUrl");
 
     await user.click(
       await within(dialog).findByRole("button", { name: "flux-pro-image" }),
@@ -1141,8 +1144,8 @@ describe("CodexDualWorkbench", () => {
       authSource: "jimu_key",
       model: "flux-pro-image",
       jimuKeyId: 202,
-      baseUrl: "https://api.jimu88.com/v1",
     });
+    expect(savedPayloads[0]).not.toHaveProperty("baseUrl");
 
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),

@@ -8,7 +8,6 @@ const FIXED_IMAGE_MODEL = "chatgpt-image";
 const IMAGE_MCP_CONFIG_FILENAME = "codex-image-mcp.json";
 const DEFAULT_JIMU_IMAGE_BASE_URL = "https://api.jimu88.com/v1";
 const LOOPBACK_API_KEY_PLACEHOLDER = "jimu-local-proxy";
-const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 
 function expandTilde(raw) {
   const trimmed = String(raw || "").trim();
@@ -85,118 +84,6 @@ function lookupJimuKeyInSessionFile(configPath, keyId) {
   }
 }
 
-function stripTomlComment(line) {
-  let quote = null;
-  let escaped = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (quote === '"' && ch === "\\") {
-      escaped = true;
-      continue;
-    }
-    if (quote) {
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      continue;
-    }
-    if (ch === "#") {
-      return line.slice(0, i);
-    }
-  }
-  return line;
-}
-
-function parseTomlStringValue(raw) {
-  const s = raw.trim();
-  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
-    return s
-      .slice(1, -1)
-      .replace(/\\"/g, '"')
-      .replace(/\\\\/g, "\\")
-      .replace(/\\n/g, "\n")
-      .replace(/\\t/g, "\t");
-  }
-  if (s.startsWith("'") && s.endsWith("'") && s.length >= 2) {
-    return s.slice(1, -1);
-  }
-  return null;
-}
-
-function splitSectionPath(header) {
-  const parts = [];
-  let cur = "";
-  let quote = null;
-  for (let i = 0; i < header.length; i += 1) {
-    const ch = header[i];
-    if (quote) {
-      if (ch === quote) {
-        quote = null;
-      } else {
-        cur += ch;
-      }
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === ".") {
-      parts.push(cur.trim());
-      cur = "";
-    } else {
-      cur += ch;
-    }
-  }
-  if (cur.trim()) parts.push(cur.trim());
-  return parts;
-}
-
-function parseMinimalCodexToml(text) {
-  const result = {
-    top: {},
-    modelProviders: {},
-  };
-  let currentSection = [];
-
-  for (const rawLine of text.split(/\r?\n/)) {
-    const clean = stripTomlComment(rawLine).trim();
-    if (!clean) continue;
-
-    if (clean.startsWith("[") && clean.endsWith("]")) {
-      const inner = clean.slice(1, -1).trim();
-      currentSection = splitSectionPath(inner);
-      continue;
-    }
-
-    const eqIdx = clean.indexOf("=");
-    if (eqIdx === -1) continue;
-    const key = clean.slice(0, eqIdx).trim().replace(/^["']|["']$/g, "");
-    const rawVal = clean.slice(eqIdx + 1).trim();
-    const strVal = parseTomlStringValue(rawVal);
-    if (strVal === null) continue;
-
-    if (currentSection.length === 0) {
-      result.top[key] = strVal;
-    } else if (
-      currentSection.length === 2 &&
-      currentSection[0] === "model_providers"
-    ) {
-      const providerId = currentSection[1];
-      if (!result.modelProviders[providerId]) {
-        result.modelProviders[providerId] = {};
-      }
-      result.modelProviders[providerId][key] = strVal;
-    }
-  }
-
-  return result;
-}
-
 function isLoopbackHost(hostname) {
   const bare = String(hostname || "")
     .replace(/^\[|\]$/g, "")
@@ -270,139 +157,30 @@ function resolveRuntimeConfig() {
 
   try {
     const { cfgPath, stored } = loadStoredImageMcpConfig();
-    const model = resolveImageModel(stored?.model);
-
-    if (stored && stored.authSource === "jimu_key") {
-      const rawBaseUrl = normalizeOptStr(stored.baseUrl) || DEFAULT_JIMU_IMAGE_BASE_URL;
-      pushUrlPasswordSecret(rawBaseUrl, secrets);
-
-      const resolvedKey =
-        normalizeOptStr(stored.apiKey) ||
-        (Number.isInteger(stored.jimuKeyId)
-          ? lookupJimuKeyInSessionFile(cfgPath, stored.jimuKeyId)
-          : null);
-
-      const { generationsUrl, editsUrl, loopback } = normalizeBaseUrl(rawBaseUrl);
-      const apiKey = resolvedKey || (loopback ? LOOPBACK_API_KEY_PLACEHOLDER : null);
-      if (!apiKey) {
-        throw new Error(
-          "JiMu image key is missing in image MCP configuration; please re-select your image group key in JiMu_Now",
-        );
-      }
-      if (apiKey !== LOOPBACK_API_KEY_PLACEHOLDER) {
-        secrets.push(apiKey);
-      }
-      return { codexHome, generationsUrl, editsUrl, apiKey, model, secrets };
-    }
-
-    if (stored && stored.authSource === "custom") {
-      const configuredKey = normalizeOptStr(stored.apiKey);
-      if (configuredKey) secrets.push(configuredKey);
-
-      const rawBaseUrl = normalizeOptStr(stored.baseUrl);
-      if (!rawBaseUrl) {
-        throw new Error("Custom image Base URL is empty in image MCP configuration");
-      }
-      pushUrlPasswordSecret(rawBaseUrl, secrets);
-
-      const { generationsUrl, editsUrl, loopback } = normalizeBaseUrl(rawBaseUrl);
-      const apiKey = configuredKey || (loopback ? LOOPBACK_API_KEY_PLACEHOLDER : null);
-      if (!apiKey) {
-        throw new Error("Custom image API key is empty in image MCP configuration");
-      }
-      if (apiKey !== LOOPBACK_API_KEY_PLACEHOLDER && !secrets.includes(apiKey)) {
-        secrets.push(apiKey);
-      }
-      return { codexHome, generationsUrl, editsUrl, apiKey, model, secrets };
-    }
-
-    if (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) {
-      secrets.push(process.env.OPENAI_API_KEY.trim());
-    }
-
-    let parsedToml = { top: {}, modelProviders: {} };
-    const configPath = path.join(codexHome, "config.toml");
-    if (fs.existsSync(configPath)) {
-      const content = fs.readFileSync(configPath, "utf8");
-      parsedToml = parseMinimalCodexToml(content);
-    }
-
-    const activeProviderId = (parsedToml.top.model_provider || "").trim() || null;
-    const providerTbl = activeProviderId
-      ? parsedToml.modelProviders[activeProviderId] || null
-      : null;
-
-    for (const tbl of [providerTbl, parsedToml.top]) {
-      if (!tbl) continue;
-      if (tbl.experimental_bearer_token && tbl.experimental_bearer_token.trim()) {
-        secrets.push(tbl.experimental_bearer_token.trim());
-      }
-      if (tbl.env_key && tbl.env_key.trim()) {
-        const val = (process.env[tbl.env_key.trim()] || "").trim();
-        if (val) secrets.push(val);
-      }
-    }
-
-    let authOpenAiKey = null;
-    const authPath = path.join(codexHome, "auth.json");
-    if (fs.existsSync(authPath)) {
-      try {
-        const authJson = JSON.parse(fs.readFileSync(authPath, "utf8"));
-        if (
-          typeof authJson?.OPENAI_API_KEY === "string" &&
-          authJson.OPENAI_API_KEY.trim()
-        ) {
-          authOpenAiKey = authJson.OPENAI_API_KEY.trim();
-          secrets.push(authOpenAiKey);
-        }
-      } catch {
-        throw new Error("Failed to parse Codex auth.json");
-      }
-    }
-
-    const rawBaseUrl =
-      (providerTbl?.base_url || "").trim() ||
-      (parsedToml.top.base_url || "").trim() ||
-      (!activeProviderId || activeProviderId === "openai"
-        ? (parsedToml.top.openai_base_url || "").trim()
-        : "") ||
-      (process.env.OPENAI_BASE_URL || "").trim() ||
-      DEFAULT_OPENAI_BASE_URL;
-
-    pushUrlPasswordSecret(rawBaseUrl, secrets);
-
-    const { generationsUrl, editsUrl, loopback } = normalizeBaseUrl(rawBaseUrl);
-
-    const bearerToken =
-      (providerTbl?.experimental_bearer_token || "").trim() ||
-      (parsedToml.top.experimental_bearer_token || "").trim() ||
-      null;
-
-    const envKeyName =
-      (providerTbl?.env_key || "").trim() ||
-      (parsedToml.top.env_key || "").trim() ||
-      null;
-    const envKeyToken = envKeyName
-      ? (process.env[envKeyName] || "").trim() || null
-      : null;
-
-    const envOpenAiKey = (process.env.OPENAI_API_KEY || "").trim() || null;
-
-    const apiKey =
-      bearerToken ||
-      envKeyToken ||
-      authOpenAiKey ||
-      envOpenAiKey ||
-      (loopback ? LOOPBACK_API_KEY_PLACEHOLDER : null);
-
-    if (!apiKey) {
+    if (!stored || stored.authSource !== "jimu_key") {
       throw new Error(
-        "No API key found in Codex config.toml, auth.json, or OPENAI_API_KEY environment variable",
+        "未配置 JiMu 生图分组密钥，请在 JiMu_Now 中点击「AI 生图 -> 设置」选择 JiMu 分组密钥并保存",
       );
     }
-    if (apiKey !== LOOPBACK_API_KEY_PLACEHOLDER) {
-      secrets.push(apiKey);
+
+    const model = resolveImageModel(stored?.model);
+    const rawBaseUrl = DEFAULT_JIMU_IMAGE_BASE_URL;
+    pushUrlPasswordSecret(rawBaseUrl, secrets);
+
+    const resolvedKey =
+      normalizeOptStr(stored.apiKey) ||
+      (Number.isInteger(stored.jimuKeyId)
+        ? lookupJimuKeyInSessionFile(cfgPath, stored.jimuKeyId)
+        : null);
+
+    const { generationsUrl, editsUrl } = normalizeBaseUrl(rawBaseUrl);
+    const apiKey = resolvedKey;
+    if (!apiKey) {
+      throw new Error(
+        "未配置 JiMu 生图分组密钥，请在 JiMu_Now 中点击「AI 生图 -> 设置」选择 JiMu 分组密钥并保存",
+      );
     }
+    secrets.push(apiKey);
 
     return { codexHome, generationsUrl, editsUrl, apiKey, model, secrets };
   } catch (err) {

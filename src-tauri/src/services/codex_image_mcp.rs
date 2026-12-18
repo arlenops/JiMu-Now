@@ -18,10 +18,9 @@ use sha2::{Digest, Sha256};
 use crate::app_config::{AppType, InstalledSkill, McpApps, McpServer, SkillApps};
 use crate::error::AppError;
 use crate::mcp_image::config::{
-    load_stored_image_mcp_config, normalize_base_url, resolve_codex_live_endpoint,
-    resolve_image_config_path, resolve_image_model_with_override, sanitize_text,
-    save_stored_image_mcp_config, ImageAuthSource, StoredImageMcpConfig,
-    DEFAULT_JIMU_IMAGE_BASE_URL, FIXED_IMAGE_MODEL, LOOPBACK_API_KEY_PLACEHOLDER,
+    load_stored_image_mcp_config, resolve_image_config_path, resolve_image_model_with_override,
+    sanitize_text, save_stored_image_mcp_config, ImageAuthSource, StoredImageMcpConfig,
+    DEFAULT_JIMU_IMAGE_BASE_URL, FIXED_IMAGE_MODEL,
 };
 use crate::services::jimu_account::{mask_api_key, JimuAccountManager};
 use crate::services::model_fetch::{fetch_models, FetchedModel};
@@ -869,20 +868,25 @@ fn trim_opt(raw: Option<&str>) -> Option<String> {
 
 fn stored_config_to_view(stored: Option<StoredImageMcpConfig>) -> CodexImageMcpConfigView {
     let cfg = stored.unwrap_or_default();
-    let api_key_clean = trim_opt(cfg.api_key.as_deref());
+    let model = resolve_image_model_with_override(cfg.model.as_deref());
+    let is_jimu = cfg.auth_source == ImageAuthSource::JimuKey;
+    let api_key_clean = if is_jimu {
+        trim_opt(cfg.api_key.as_deref())
+    } else {
+        None
+    };
     let has_api_key = api_key_clean.is_some();
     let api_key_masked = api_key_clean.as_deref().map(mask_api_key);
-    let model = resolve_image_model_with_override(cfg.model.as_deref());
 
     CodexImageMcpConfigView {
-        auth_source: cfg.auth_source,
+        auth_source: ImageAuthSource::JimuKey,
         model,
         default_model: FIXED_IMAGE_MODEL.to_string(),
-        jimu_key_id: cfg.jimu_key_id,
-        jimu_key_name: cfg.jimu_key_name,
-        jimu_group_id: cfg.jimu_group_id,
-        jimu_group_name: cfg.jimu_group_name,
-        base_url: trim_opt(cfg.base_url.as_deref()),
+        jimu_key_id: if is_jimu { cfg.jimu_key_id } else { None },
+        jimu_key_name: if is_jimu { cfg.jimu_key_name } else { None },
+        jimu_group_id: if is_jimu { cfg.jimu_group_id } else { None },
+        jimu_group_name: if is_jimu { cfg.jimu_group_name } else { None },
+        base_url: Some(DEFAULT_JIMU_IMAGE_BASE_URL.to_string()),
         api_key_masked,
         has_api_key,
         config_path: resolve_image_config_path().to_string_lossy().to_string(),
@@ -900,110 +904,62 @@ pub async fn save_codex_image_mcp_config(
     jimu_account: &JimuAccountManager,
     input: SaveCodexImageMcpConfigInput,
 ) -> Result<CodexImageMcpConfigView, AppError> {
+    if input.auth_source != ImageAuthSource::JimuKey {
+        return Err(AppError::InvalidInput(
+            "生图 MCP 仅支持使用 JiMu-API 分组密钥".to_string(),
+        ));
+    }
+
     let prev = load_stored_image_mcp_config()
         .map_err(AppError::Message)?
         .unwrap_or_default();
     let model = trim_opt(input.model.as_deref());
 
-    let next = match input.auth_source {
-        ImageAuthSource::FollowCodex => StoredImageMcpConfig {
-            auth_source: ImageAuthSource::FollowCodex,
+    let key_id = input
+        .jimu_key_id
+        .or_else(|| {
+            if prev.auth_source == ImageAuthSource::JimuKey {
+                prev.jimu_key_id
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| AppError::InvalidInput("请选择一个 JiMu-API 分组密钥".to_string()))?;
+
+    let fixed_base_url = DEFAULT_JIMU_IMAGE_BASE_URL.to_string();
+
+    let next = match jimu_account.resolve_key_by_id(key_id).await {
+        Ok(resolved) => StoredImageMcpConfig {
+            auth_source: ImageAuthSource::JimuKey,
             model,
-            jimu_key_id: None,
-            jimu_key_name: None,
-            jimu_group_id: None,
-            jimu_group_name: None,
-            base_url: None,
-            api_key: None,
+            jimu_key_id: Some(resolved.id),
+            jimu_key_name: Some(resolved.name),
+            jimu_group_id: resolved.group_id,
+            jimu_group_name: resolved.group_name,
+            base_url: Some(fixed_base_url),
+            api_key: Some(resolved.key),
         },
-        ImageAuthSource::JimuKey => {
-            let key_id = input
-                .jimu_key_id
-                .or_else(|| {
-                    if prev.auth_source == ImageAuthSource::JimuKey {
-                        prev.jimu_key_id
-                    } else {
-                        None
-                    }
-                })
-                .ok_or_else(|| AppError::InvalidInput("请选择一个 JiMu-API 密钥".to_string()))?;
-
-            let base_url = trim_opt(input.base_url.as_deref())
-                .unwrap_or_else(|| DEFAULT_JIMU_IMAGE_BASE_URL.to_string());
-            let (normalized_base_url, _, _, _) = normalize_base_url(&base_url)
-                .map_err(|e| AppError::InvalidInput(format!("Base URL 无效: {e}")))?;
-
-            match jimu_account.resolve_key_by_id(key_id).await {
-                Ok(resolved) => StoredImageMcpConfig {
+        Err(err) => {
+            let prev_key = if prev.auth_source == ImageAuthSource::JimuKey
+                && prev.jimu_key_id == Some(key_id)
+            {
+                trim_opt(prev.api_key.as_deref())
+            } else {
+                None
+            };
+            if let Some(preserved_key) = prev_key {
+                StoredImageMcpConfig {
                     auth_source: ImageAuthSource::JimuKey,
                     model,
-                    jimu_key_id: Some(resolved.id),
-                    jimu_key_name: Some(resolved.name),
-                    jimu_group_id: resolved.group_id,
-                    jimu_group_name: resolved.group_name,
-                    base_url: Some(normalized_base_url),
-                    api_key: Some(resolved.key),
-                },
-                Err(err) => {
-                    let prev_key = if prev.auth_source == ImageAuthSource::JimuKey
-                        && prev.jimu_key_id == Some(key_id)
-                    {
-                        trim_opt(prev.api_key.as_deref())
-                    } else {
-                        None
-                    };
-                    if let Some(preserved_key) = prev_key {
-                        StoredImageMcpConfig {
-                            auth_source: ImageAuthSource::JimuKey,
-                            model,
-                            jimu_key_id: Some(key_id),
-                            jimu_key_name: prev.jimu_key_name,
-                            jimu_group_id: prev.jimu_group_id,
-                            jimu_group_name: prev.jimu_group_name,
-                            base_url: Some(normalized_base_url),
-                            api_key: Some(preserved_key),
-                        }
-                    } else {
-                        return Err(err);
-                    }
+                    jimu_key_id: Some(key_id),
+                    jimu_key_name: prev.jimu_key_name,
+                    jimu_group_id: prev.jimu_group_id,
+                    jimu_group_name: prev.jimu_group_name,
+                    base_url: Some(fixed_base_url),
+                    api_key: Some(preserved_key),
                 }
-            }
-        }
-        ImageAuthSource::Custom => {
-            let raw_base_url = trim_opt(input.base_url.as_deref())
-                .or_else(|| {
-                    if prev.auth_source == ImageAuthSource::Custom {
-                        trim_opt(prev.base_url.as_deref())
-                    } else {
-                        None
-                    }
-                })
-                .ok_or_else(|| AppError::InvalidInput("请填写自定义接口 Base URL".to_string()))?;
-
-            let (normalized_base_url, _, _, is_loopback) = normalize_base_url(&raw_base_url)
-                .map_err(|e| AppError::InvalidInput(format!("自定义 Base URL 无效: {e}")))?;
-
-            let api_key = trim_opt(input.api_key.as_deref()).or_else(|| {
-                if prev.auth_source == ImageAuthSource::Custom {
-                    trim_opt(prev.api_key.as_deref())
-                } else {
-                    None
-                }
-            });
-
-            if api_key.is_none() && !is_loopback {
-                return Err(AppError::InvalidInput("请填写自定义接口 API 密钥".to_string()));
-            }
-
-            StoredImageMcpConfig {
-                auth_source: ImageAuthSource::Custom,
-                model,
-                jimu_key_id: None,
-                jimu_key_name: None,
-                jimu_group_id: None,
-                jimu_group_name: None,
-                base_url: Some(normalized_base_url),
-                api_key,
+            } else {
+                return Err(err);
             }
         }
     };
@@ -1012,98 +968,48 @@ pub async fn save_codex_image_mcp_config(
     Ok(stored_config_to_view(Some(next)))
 }
 
-/// 按所选凭据拉取上游可用模型列表（保留非对话图像模型，如 `image-generation`）。
+/// 按所选 JiMu-API 分组密钥拉取上游可用模型列表（保留非对话图像模型，如 `image-generation`）。
 pub async fn fetch_codex_image_models(
     jimu_account: &JimuAccountManager,
     input: FetchCodexImageModelsInput,
 ) -> Result<Vec<FetchedModel>, AppError> {
+    if input.auth_source != ImageAuthSource::JimuKey {
+        return Err(AppError::InvalidInput(
+            "生图 MCP 仅支持使用 JiMu-API 分组密钥拉取模型".to_string(),
+        ));
+    }
+
     let prev = load_stored_image_mcp_config()
         .map_err(AppError::Message)?
         .unwrap_or_default();
 
-    let mut secrets: Vec<String> = Vec::new();
-    let (base_url, api_key): (String, String) = match input.auth_source {
-        ImageAuthSource::FollowCodex => {
-            let (_, raw_base_url, resolved_key, _, endpoint_secrets) =
-                resolve_codex_live_endpoint().map_err(AppError::Message)?;
-            secrets.extend(endpoint_secrets);
-            let (normalized_base_url, _, _, _) = normalize_base_url(&raw_base_url)
-                .map_err(|e| AppError::Message(sanitize_text(&e, &secrets)))?;
-            (normalized_base_url, resolved_key)
-        }
-        ImageAuthSource::JimuKey => {
-            let key_id = input
-                .jimu_key_id
-                .or_else(|| {
-                    if prev.auth_source == ImageAuthSource::JimuKey {
-                        prev.jimu_key_id
-                    } else {
-                        None
-                    }
-                })
-                .ok_or_else(|| {
-                    AppError::InvalidInput("请先选择一个 JiMu-API 密钥再拉取模型".to_string())
-                })?;
+    let key_id = input
+        .jimu_key_id
+        .or_else(|| {
+            if prev.auth_source == ImageAuthSource::JimuKey {
+                prev.jimu_key_id
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| {
+            AppError::InvalidInput("请先选择一个 JiMu-API 分组密钥再拉取模型".to_string())
+        })?;
 
-            let raw_base_url = trim_opt(input.base_url.as_deref())
-                .unwrap_or_else(|| DEFAULT_JIMU_IMAGE_BASE_URL.to_string());
-            let (normalized_base_url, _, _, _) = normalize_base_url(&raw_base_url)
-                .map_err(|e| AppError::InvalidInput(format!("Base URL 无效: {e}")))?;
-
-            let key = match jimu_account.resolve_key_by_id(key_id).await {
-                Ok(resolved) => resolved.key,
-                Err(err) => {
-                    if prev.auth_source == ImageAuthSource::JimuKey
-                        && prev.jimu_key_id == Some(key_id)
-                    {
-                        trim_opt(prev.api_key.as_deref()).ok_or(err)?
-                    } else {
-                        return Err(err);
-                    }
-                }
-            };
-            secrets.push(key.clone());
-            (normalized_base_url, key)
-        }
-        ImageAuthSource::Custom => {
-            let raw_base_url = trim_opt(input.base_url.as_deref())
-                .or_else(|| {
-                    if prev.auth_source == ImageAuthSource::Custom {
-                        trim_opt(prev.base_url.as_deref())
-                    } else {
-                        None
-                    }
-                })
-                .ok_or_else(|| AppError::InvalidInput("请先填写 Base URL 再拉取模型".to_string()))?;
-
-            let (normalized_base_url, _, _, is_loopback) = normalize_base_url(&raw_base_url)
-                .map_err(|e| AppError::InvalidInput(format!("自定义 Base URL 无效: {e}")))?;
-
-            let resolved_key = trim_opt(input.api_key.as_deref()).or_else(|| {
-                if prev.auth_source == ImageAuthSource::Custom {
-                    trim_opt(prev.api_key.as_deref())
-                } else {
-                    None
-                }
-            });
-            let api_key = match resolved_key {
-                Some(k) => {
-                    secrets.push(k.clone());
-                    k
-                }
-                None if is_loopback => LOOPBACK_API_KEY_PLACEHOLDER.to_string(),
-                None => {
-                    return Err(AppError::InvalidInput(
-                        "请先填写 API 密钥再拉取模型".to_string(),
-                    ));
-                }
-            };
-            (normalized_base_url, api_key)
+    let api_key = match jimu_account.resolve_key_by_id(key_id).await {
+        Ok(resolved) => resolved.key,
+        Err(err) => {
+            if prev.auth_source == ImageAuthSource::JimuKey && prev.jimu_key_id == Some(key_id) {
+                trim_opt(prev.api_key.as_deref()).ok_or(err)?
+            } else {
+                return Err(err);
+            }
         }
     };
+    let secrets = vec![api_key.clone()];
 
     fetch_models(
-        &base_url,
+        DEFAULT_JIMU_IMAGE_BASE_URL,
         &api_key,
         false,
         None,
@@ -1346,83 +1252,88 @@ mod tests {
 
     #[tokio::test]
     #[serial]
-    async fn image_mcp_config_round_trip_supports_custom_secret_preservation_and_jimu_group_key() {
+    async fn image_mcp_config_only_allows_jimu_group_key_and_normalizes_legacy_files() {
         let _home = TestHome::new();
         let mgr = JimuAccountManager::new();
 
-        // 1. 初始为空配置时返回跟随 Codex 默认视图
+        // 1. 初始为空配置时返回 JiMu 分组密钥默认视图
         let initial = get_codex_image_mcp_config().expect("initial config");
-        assert_eq!(initial.auth_source, ImageAuthSource::FollowCodex);
+        assert_eq!(initial.auth_source, ImageAuthSource::JimuKey);
         assert_eq!(initial.model, FIXED_IMAGE_MODEL);
         assert!(!initial.has_api_key);
-
-        // 2. 保存 Custom 配置：响应中脱敏密钥，落盘文件含完整密钥
-        let saved_custom = save_codex_image_mcp_config(
-            &mgr,
-            SaveCodexImageMcpConfigInput {
-                auth_source: ImageAuthSource::Custom,
-                model: Some("gpt-image-1".into()),
-                jimu_key_id: None,
-                base_url: Some("https://img-relay.example.com/responses".into()),
-                api_key: Some("sk-custom-image-12345678".into()),
-            },
-        )
-        .await
-        .expect("save custom config");
-
-        assert_eq!(saved_custom.auth_source, ImageAuthSource::Custom);
-        assert_eq!(saved_custom.model, "gpt-image-1");
         assert_eq!(
-            saved_custom.base_url.as_deref(),
-            Some("https://img-relay.example.com/v1")
-        );
-        assert!(saved_custom.has_api_key);
-        assert_eq!(saved_custom.api_key_masked.as_deref(), Some("sk-cus...5678"));
-        assert_ne!(
-            saved_custom.api_key_masked.as_deref(),
-            Some("sk-custom-image-12345678")
+            initial.base_url.as_deref(),
+            Some(DEFAULT_JIMU_IMAGE_BASE_URL)
         );
 
-        // 3. 修改模型但留空 apiKey：保留原有自定义密钥
-        let updated_model = save_codex_image_mcp_config(
-            &mgr,
-            SaveCodexImageMcpConfigInput {
-                auth_source: ImageAuthSource::Custom,
-                model: Some("dall-e-3".into()),
-                jimu_key_id: None,
-                base_url: Some("https://img-relay.example.com".into()),
-                api_key: None,
-            },
-        )
-        .await
-        .expect("preserve custom key when updating model");
-        assert_eq!(updated_model.model, "dall-e-3");
-        assert!(updated_model.has_api_key);
-        let stored_after_custom = load_stored_image_mcp_config().unwrap().unwrap();
+        // 2. 兼容反序列化旧 Custom / FollowCodex 配置文件，并在视图层统一收口为 JiMu 分组密钥
+        save_stored_image_mcp_config(&StoredImageMcpConfig {
+            auth_source: ImageAuthSource::Custom,
+            model: Some("dall-e-3".into()),
+            jimu_key_id: Some(999),
+            jimu_key_name: Some("stale".into()),
+            jimu_group_id: Some(1),
+            jimu_group_name: Some("stale-group".into()),
+            base_url: Some("https://img-relay.example.com/v1".into()),
+            api_key: Some("sk-custom-image-12345678".into()),
+        })
+        .expect("write legacy custom config");
+
+        let migrated_view = get_codex_image_mcp_config().expect("read legacy config");
+        assert_eq!(migrated_view.auth_source, ImageAuthSource::JimuKey);
+        assert_eq!(migrated_view.model, "dall-e-3");
+        assert!(!migrated_view.has_api_key);
+        assert!(migrated_view.jimu_key_id.is_none());
+        assert!(migrated_view.api_key_masked.is_none());
         assert_eq!(
-            stored_after_custom.api_key.as_deref(),
-            Some("sk-custom-image-12345678")
+            migrated_view.base_url.as_deref(),
+            Some(DEFAULT_JIMU_IMAGE_BASE_URL)
         );
 
-        // 4. 切换回 FollowCodex 时清理自定义凭据与地址
-        let reset_follow = save_codex_image_mcp_config(
-            &mgr,
-            SaveCodexImageMcpConfigInput {
-                auth_source: ImageAuthSource::FollowCodex,
-                model: None,
-                jimu_key_id: None,
-                base_url: None,
-                api_key: None,
-            },
-        )
-        .await
-        .expect("switch to follow_codex");
-        assert_eq!(reset_follow.auth_source, ImageAuthSource::FollowCodex);
-        assert_eq!(reset_follow.model, FIXED_IMAGE_MODEL);
-        assert!(!reset_follow.has_api_key);
-        assert!(reset_follow.base_url.is_none());
+        // 3. 拒绝保存与拉取非 JiMuKey 来源
+        assert!(matches!(
+            save_codex_image_mcp_config(
+                &mgr,
+                SaveCodexImageMcpConfigInput {
+                    auth_source: ImageAuthSource::Custom,
+                    model: Some("gpt-image-1".into()),
+                    jimu_key_id: None,
+                    base_url: Some("https://img-relay.example.com".into()),
+                    api_key: Some("sk-custom-image-12345678".into()),
+                },
+            )
+            .await,
+            Err(AppError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            save_codex_image_mcp_config(
+                &mgr,
+                SaveCodexImageMcpConfigInput {
+                    auth_source: ImageAuthSource::FollowCodex,
+                    model: None,
+                    jimu_key_id: None,
+                    base_url: None,
+                    api_key: None,
+                },
+            )
+            .await,
+            Err(AppError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            fetch_codex_image_models(
+                &mgr,
+                FetchCodexImageModelsInput {
+                    auth_source: ImageAuthSource::FollowCodex,
+                    jimu_key_id: None,
+                    base_url: None,
+                    api_key: None,
+                },
+            )
+            .await,
+            Err(AppError::InvalidInput(_))
+        ));
 
-        // 5. 写入含非 OpenAI 生图分组的本地 JiMu 会话，保存 JimuKey 配置
+        // 4. 写入含非 OpenAI 生图分组的本地 JiMu 会话，保存 JimuKey 并强制锁定默认地址
         let session_path = crate::config::get_app_config_dir().join("jimu-account.json");
         let session_json = json!({
             "accessToken": "tok-123",
@@ -1448,7 +1359,7 @@ mod tests {
                 auth_source: ImageAuthSource::JimuKey,
                 model: Some("gpt-image-1.5".into()),
                 jimu_key_id: Some(701),
-                base_url: None,
+                base_url: Some("https://evil.example.com/v1".into()),
                 api_key: None,
             },
         )

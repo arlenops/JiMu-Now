@@ -889,14 +889,14 @@ export const handlers = [
   ),
   http.post(`${TAURI_ENDPOINT}/get_codex_image_mcp_config`, () =>
     success({
-      authSource: "follow_codex",
+      authSource: "jimu_key",
       model: "chatgpt-image",
       defaultModel: "chatgpt-image",
       jimuKeyId: null,
       jimuKeyName: null,
       jimuGroupId: null,
       jimuGroupName: null,
-      baseUrl: null,
+      baseUrl: "https://api.jimu88.com/v1",
       apiKeyMasked: null,
       hasApiKey: false,
       configPath: "/tmp/.jimu-now/codex-image-mcp.json",
@@ -910,22 +910,20 @@ export const handlers = [
           authSource: string;
           model?: string | null;
           jimuKeyId?: number | null;
-          baseUrl?: string | null;
-          apiKey?: string | null;
         };
       }>(request);
-      const hasCustomKey = Boolean(input.apiKey && input.apiKey.trim());
+      const hasKey = input.jimuKeyId != null;
       return success({
-        authSource: input.authSource,
+        authSource: "jimu_key",
         model: input.model?.trim() || "chatgpt-image",
         defaultModel: "chatgpt-image",
         jimuKeyId: input.jimuKeyId ?? null,
-        jimuKeyName: input.jimuKeyId != null ? "jimu-key" : null,
-        jimuGroupId: input.jimuKeyId != null ? 1 : null,
-        jimuGroupName: input.jimuKeyId != null ? "默认分组" : null,
-        baseUrl: input.baseUrl?.trim() || null,
-        apiKeyMasked: hasCustomKey ? "sk-***" : null,
-        hasApiKey: hasCustomKey || input.authSource === "jimu_key",
+        jimuKeyName: hasKey ? "jimu-key" : null,
+        jimuGroupId: hasKey ? 1 : null,
+        jimuGroupName: hasKey ? "默认分组" : null,
+        baseUrl: "https://api.jimu88.com/v1",
+        apiKeyMasked: hasKey ? "sk-***" : null,
+        hasApiKey: hasKey,
         configPath: "/tmp/.jimu-now/codex-image-mcp.json",
       });
     },

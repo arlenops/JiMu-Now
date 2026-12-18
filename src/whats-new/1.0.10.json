@@ -1,0 +1,19 @@
+{
+  "version": "1.0.10",
+  "items": [
+    {
+      "type": "fix",
+      "zh": "修复 Windows 商店版 Codex 启动拒绝访问错误",
+      "zh-TW": "修復 Windows 商店版 Codex 啟動拒絕存取錯誤",
+      "ja": "Windows ストア版 Codex の起動アクセス拒否（os error 5）を修正",
+      "en": "Fixed Windows Store Codex launch Access Denied (os error 5) via COM activation"
+    },
+    {
+      "type": "improve",
+      "zh": "生图 MCP 仅保留 JiMu 分组密钥，移除自定义与跟随线路",
+      "zh-TW": "生圖 MCP 僅保留 JiMu 分組金鑰，移除自訂與跟隨線路",
+      "ja": "画像生成 MCP を JiMu グループキー専用に統合し不要な回線設定を削除",
+      "en": "Streamlined Image MCP settings to use only JiMu group keys and JiMu-API"
+    }
+  ]
+}

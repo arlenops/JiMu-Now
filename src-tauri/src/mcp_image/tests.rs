@@ -18,9 +18,9 @@ use super::api::{
     detect_image_format, edit_image, generate_image, resolve_output_target, ImageFormat,
 };
 use super::config::{
-    normalize_base_url, resolve_codex_home_dir, resolve_codex_live_endpoint, resolve_image_model,
-    resolve_runtime_config, sanitize_text, save_stored_image_mcp_config, ImageAuthSource,
-    StoredImageMcpConfig, FIXED_IMAGE_MODEL, LOOPBACK_API_KEY_PLACEHOLDER,
+    normalize_base_url, resolve_codex_home_dir, resolve_image_model, resolve_runtime_config,
+    sanitize_text, save_stored_image_mcp_config, ImageAuthSource, StoredImageMcpConfig,
+    FIXED_IMAGE_MODEL, LOOPBACK_API_KEY_PLACEHOLDER,
 };
 use super::protocol::{handle_message, serve_stream, tools_list_value};
 use crate::test_support::{EnvVars, TestHome};
@@ -203,22 +203,15 @@ fn base_url_normalization_handles_codex_suffixes_and_root_paths() {
 
 #[test]
 #[serial]
-fn config_resolves_codex_home_auth_priority_and_loopback_fallback() {
+fn config_requires_jimu_key_and_resolves_session_or_loopback() {
     let home = TestHome::new();
     let custom_codex = home.path().join("custom-codex");
     std::fs::create_dir_all(&custom_codex).expect("mkdir");
 
-    // 1. CODEX_HOME priority + provider experimental_bearer_token > env_key > auth.json > env
+    // 即使 CODEX_HOME 下存在 config.toml / auth.json，未配置 JiMuKey 时也必须明确报错
     std::fs::write(
         custom_codex.join("config.toml"),
-        r#"
-model_provider = "relay"
-
-[model_providers.relay]
-base_url = "https://relay.example.com/v1/responses"
-experimental_bearer_token = "sk-provider-bearer"
-env_key = "JIMU_TEST_ENV_KEY"
-"#,
+        "base_url = \"https://relay.example.com/v1\"\nexperimental_bearer_token = \"sk-codex-should-not-be-used\"\n",
     )
     .expect("write config.toml");
     std::fs::write(
@@ -229,64 +222,92 @@ env_key = "JIMU_TEST_ENV_KEY"
 
     let _env = EnvVars::new()
         .set("CODEX_HOME", &custom_codex)
-        .set("JIMU_TEST_ENV_KEY", "sk-env-key")
-        .set("OPENAI_API_KEY", "sk-openai-env")
-        .remove("OPENAI_BASE_URL");
+        .remove("JIMU_IMAGE_CONFIG_PATH");
 
     assert_eq!(resolve_codex_home_dir(), custom_codex);
-    let cfg = resolve_runtime_config().expect("resolve config");
+
+    let err_missing = resolve_runtime_config().expect_err("missing config must error");
+    assert!(err_missing.contains("未配置 JiMu 生图分组密钥"), "{err_missing}");
+
+    // 1. Legacy FollowCodex or Custom configs must also be rejected cleanly
+    for legacy_source in [ImageAuthSource::FollowCodex, ImageAuthSource::Custom] {
+        save_stored_image_mcp_config(&StoredImageMcpConfig {
+            auth_source: legacy_source,
+            model: Some("gpt-image-1".into()),
+            jimu_key_id: None,
+            jimu_key_name: None,
+            jimu_group_id: None,
+            jimu_group_name: None,
+            base_url: Some("https://relay.example.com/v1".into()),
+            api_key: Some("sk-legacy-custom".into()),
+        })
+        .expect("write legacy config");
+        let err_legacy = resolve_runtime_config().expect_err("legacy source must error");
+        assert!(err_legacy.contains("未配置 JiMu 生图分组密钥"), "{err_legacy}");
+    }
+
+    // 2. JimuKey resolves key from jimu-account.json when stored api_key is None
+    let session_dir = crate::config::get_app_config_dir();
+    std::fs::create_dir_all(&session_dir).expect("mkdir session dir");
+    std::fs::write(
+        session_dir.join("jimu-account.json"),
+        serde_json::to_vec_pretty(&json!({
+            "cachedKeys": [
+                { "id": 501, "key": "sk-from-session-cache" }
+            ]
+        }))
+        .unwrap(),
+    )
+    .expect("write jimu session");
+
+    save_stored_image_mcp_config(&StoredImageMcpConfig {
+        auth_source: ImageAuthSource::JimuKey,
+        model: None,
+        jimu_key_id: Some(501),
+        jimu_key_name: Some("img-key".into()),
+        jimu_group_id: Some(8),
+        jimu_group_name: Some("生图专线".into()),
+        base_url: Some("https://relay.example.com/v1/responses".into()),
+        api_key: None,
+    })
+    .expect("write jimu config");
+
+    let cfg = resolve_runtime_config().expect("resolve jimu session key");
     assert_eq!(
         cfg.generations_url,
         "https://relay.example.com/v1/images/generations"
     );
-    assert_eq!(cfg.api_key, "sk-provider-bearer");
+    assert_eq!(cfg.api_key, "sk-from-session-cache");
+    assert!(cfg.secrets.contains(&"sk-from-session-cache".to_string()));
 
-    // 2. Without experimental_bearer_token -> env_key wins over auth.json
-    std::fs::write(
-        custom_codex.join("config.toml"),
-        r#"
-model_provider = "relay"
-
-[model_providers.relay]
-base_url = "https://relay.example.com/v1"
-env_key = "JIMU_TEST_ENV_KEY"
-"#,
-    )
-    .expect("write config.toml");
-    let cfg = resolve_runtime_config().expect("resolve env_key");
-    assert_eq!(cfg.api_key, "sk-env-key");
-
-    // 3. Without env_key -> auth.json OPENAI_API_KEY wins over env OPENAI_API_KEY
-    std::fs::write(
-        custom_codex.join("config.toml"),
-        "base_url = \"https://top.example.com/chat/completions\"\n",
-    )
-    .expect("write config.toml");
-    let cfg = resolve_runtime_config().expect("resolve auth.json");
-    assert_eq!(
-        cfg.generations_url,
-        "https://top.example.com/v1/images/generations"
-    );
-    assert_eq!(cfg.api_key, "sk-auth-json");
-
-    // 4. Loopback fallback without any key
-    std::fs::remove_file(custom_codex.join("auth.json")).expect("rm auth.json");
-    std::fs::write(
-        custom_codex.join("config.toml"),
-        "base_url = \"http://127.0.0.1:15721/v1\"\n",
-    )
-    .expect("write loopback config.toml");
-    let _no_openai_key = EnvVars::new().remove("OPENAI_API_KEY");
+    // 3. Loopback base_url fallback without stored/session key (test-only loopback override)
+    save_stored_image_mcp_config(&StoredImageMcpConfig {
+        auth_source: ImageAuthSource::JimuKey,
+        model: None,
+        jimu_key_id: Some(999),
+        jimu_key_name: None,
+        jimu_group_id: None,
+        jimu_group_name: None,
+        base_url: Some("http://127.0.0.1:15721/v1".into()),
+        api_key: None,
+    })
+    .expect("write loopback jimu config");
     let cfg = resolve_runtime_config().expect("loopback fallback");
     assert!(cfg.is_loopback);
     assert_eq!(cfg.api_key, LOOPBACK_API_KEY_PLACEHOLDER);
 
-    // 5. Remote host without any key must fail clearly
-    std::fs::write(
-        custom_codex.join("config.toml"),
-        "base_url = \"https://api.openai.com/v1\"\n",
-    )
-    .expect("write remote config.toml");
+    // 4. Remote host without any resolved key must fail clearly
+    save_stored_image_mcp_config(&StoredImageMcpConfig {
+        auth_source: ImageAuthSource::JimuKey,
+        model: None,
+        jimu_key_id: Some(999),
+        jimu_key_name: None,
+        jimu_group_id: None,
+        jimu_group_name: None,
+        base_url: Some("https://api.jimu88.com/v1".into()),
+        api_key: None,
+    })
+    .expect("write missing key jimu config");
     assert!(resolve_runtime_config().is_err());
 }
 
@@ -479,17 +500,22 @@ async fn generate_and_edit_image_against_mock_http_server_and_redact_secrets() {
 
     let (addr, server_handle) = spawn_mock_image_server(router).await;
     let secret_key = "sk-secret-999888777";
-    std::fs::write(
-        codex_home.join("config.toml"),
-        format!(
-            "model_provider = \"mock\"\n[model_providers.mock]\nbase_url = \"http://{addr}/v1\"\nexperimental_bearer_token = \"{secret_key}\"\n"
-        ),
-    )
-    .expect("write config.toml");
-
     let _env = EnvVars::new()
         .set("CODEX_HOME", &codex_home)
+        .remove("JIMU_IMAGE_CONFIG_PATH")
         .remove("JIMU_IMAGE_MODEL");
+
+    save_stored_image_mcp_config(&StoredImageMcpConfig {
+        auth_source: ImageAuthSource::JimuKey,
+        model: None,
+        jimu_key_id: Some(1),
+        jimu_key_name: Some("test-image-key".into()),
+        jimu_group_id: Some(1),
+        jimu_group_name: Some("生图专线".into()),
+        base_url: Some(format!("http://{addr}/v1")),
+        api_key: Some(secret_key.to_string()),
+    })
+    .expect("save image mcp config");
 
     assert_eq!(resolve_image_model(), FIXED_IMAGE_MODEL);
 
@@ -572,13 +598,17 @@ async fn generate_and_edit_image_against_mock_http_server_and_redact_secrets() {
     }
 
     // 3. Test API key redaction in error path via JSON-RPC handle_message
-    std::fs::write(
-        codex_home.join("config.toml"),
-        format!(
-            "base_url = \"http://{addr}/fail/v1\"\nexperimental_bearer_token = \"{secret_key}\"\n"
-        ),
-    )
-    .expect("write failing config.toml");
+    save_stored_image_mcp_config(&StoredImageMcpConfig {
+        auth_source: ImageAuthSource::JimuKey,
+        model: None,
+        jimu_key_id: Some(1),
+        jimu_key_name: Some("test-image-key".into()),
+        jimu_group_id: Some(1),
+        jimu_group_name: Some("生图专线".into()),
+        base_url: Some(format!("http://{addr}/fail/v1")),
+        api_key: Some(secret_key.to_string()),
+    })
+    .expect("write failing image mcp config");
 
     let rpc_err_resp = handle_message(
         json!({
@@ -668,15 +698,22 @@ async fn generate_image_downloads_remote_url_and_honors_jimu_image_model_env() {
     let (addr, server_handle) = spawn_mock_image_server(router).await;
     *addr_holder.lock().await = addr.to_string();
 
-    std::fs::write(
-        codex_home.join("config.toml"),
-        format!("base_url = \"http://{addr}/v1\"\n"),
-    )
-    .expect("write config.toml");
-
     let _env = EnvVars::new()
         .set("CODEX_HOME", &codex_home)
+        .remove("JIMU_IMAGE_CONFIG_PATH")
         .set("JIMU_IMAGE_MODEL", "custom-internal-image-model");
+
+    save_stored_image_mcp_config(&StoredImageMcpConfig {
+        auth_source: ImageAuthSource::JimuKey,
+        model: None,
+        jimu_key_id: Some(1),
+        jimu_key_name: Some("test-loopback-key".into()),
+        jimu_group_id: None,
+        jimu_group_name: None,
+        base_url: Some(format!("http://{addr}/v1")),
+        api_key: None,
+    })
+    .expect("save image mcp config");
 
     let out_file = home.path().join("remote.png");
     let res = generate_image(&json!({
@@ -780,11 +817,8 @@ async fn stored_image_mcp_config_dynamically_switches_group_key_and_model_withou
         .set("JIMU_IMAGE_CONFIG_PATH", &config_file)
         .remove("JIMU_IMAGE_MODEL");
 
-    // Ensure FollowCodex still resolves Codex live endpoint cleanly before writing override
-    let (_, codex_url, codex_key, _, _) =
-        resolve_codex_live_endpoint().expect("codex live endpoint");
-    assert_eq!(codex_url, "http://127.0.0.1:9/v1");
-    assert_eq!(codex_key, "sk-codex-chat-only");
+    // Before saving JiMuKey config, Codex config.toml alone must NOT be used for image MCP
+    assert!(resolve_runtime_config().is_err());
 
     // 1. JimuKey config pointing to dedicated image group + model = gpt-image-1
     save_stored_image_mcp_config(&StoredImageMcpConfig {
@@ -864,7 +898,7 @@ async fn stored_image_mcp_config_dynamically_switches_group_key_and_model_withou
         assert_eq!(cfg.model, "env-priority-image-model");
     }
 
-    // 4. Custom mode + error secret redaction ([REDACTED])
+    // 4. Legacy Custom mode is rejected, while JimuKey error still redacts secret ([REDACTED])
     save_stored_image_mcp_config(&StoredImageMcpConfig {
         auth_source: ImageAuthSource::Custom,
         model: Some("dall-e-3".into()),
@@ -875,16 +909,29 @@ async fn stored_image_mcp_config_dynamically_switches_group_key_and_model_withou
         base_url: Some(format!("http://{addr}/custom/v1")),
         api_key: Some("sk-custom-super-secret-888".into()),
     })
-    .expect("save custom config");
+    .expect("save legacy custom config");
+    assert!(resolve_runtime_config().is_err());
+
+    save_stored_image_mcp_config(&StoredImageMcpConfig {
+        auth_source: ImageAuthSource::JimuKey,
+        model: Some("dall-e-3".into()),
+        jimu_key_id: Some(77),
+        jimu_key_name: Some("img-group".into()),
+        jimu_group_id: Some(9),
+        jimu_group_name: Some("生图分组".into()),
+        base_url: Some(format!("http://{addr}/custom/v1")),
+        api_key: Some("sk-jimu-super-secret-888".into()),
+    })
+    .expect("save failing jimu config");
 
     let err = generate_image(&json!({
         "prompt": "trigger 401"
     }))
     .await
-    .expect_err("custom 401 should fail cleanly");
+    .expect_err("jimu 401 should fail cleanly");
     assert!(err.contains("[REDACTED]"), "expected redacted error: {err}");
     assert!(
-        !err.contains("sk-custom-super-secret-888"),
+        !err.contains("sk-jimu-super-secret-888"),
         "secret leaked: {err}"
     );
 
