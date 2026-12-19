@@ -67,9 +67,10 @@ const ALLOWED_JIMU_CODEX_PRESET_NAMES = new Set([
 export function isAllowedJimuBaseUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
     return (
       parsed.protocol === "https:" &&
-      parsed.hostname.toLowerCase() === "api.jimu88.com"
+      (host === "api.jimu88.com" || host === "api2.jimu88.com")
     );
   } catch {
     return false;
@@ -1967,7 +1968,7 @@ function ProviderFormFull({
             );
           } else if (!isAllowedJimuBaseUrl(codexBaseUrl)) {
             issues.push(
-              "仅支持 JiMu-API 中转站地址 (https://api.jimu88.com/v1)",
+              "仅支持 JiMu-API 中转站地址 (https://api.jimu88.com/v1 或 https://api2.jimu88.com/v1)",
             );
           }
         }

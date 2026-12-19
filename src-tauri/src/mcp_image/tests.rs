@@ -80,7 +80,7 @@ async fn protocol_handles_ndjson_and_content_length_framing_and_ignores_notifica
     assert_eq!(init_resp["result"]["serverInfo"]["name"], "jimu-image");
     assert!(init_resp["result"]["instructions"]
         .as_str()
-        .is_some_and(|s| s.contains("view_image")));
+        .is_some_and(|s| s.contains("preview_image")));
 
     let ping_resp: Value = serde_json::from_str(lines[1]).expect("ping json");
     assert_eq!(ping_resp["id"], 2);
@@ -91,7 +91,9 @@ async fn protocol_handles_ndjson_and_content_length_framing_and_ignores_notifica
     let tools = tools_resp["result"]["tools"]
         .as_array()
         .expect("tools array");
-    assert_eq!(tools.len(), 2);
+    assert_eq!(tools.len(), 3);
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(names, vec!["generate_image", "edit_image", "preview_image"]);
     for tool in tools {
         let props = tool["inputSchema"]["properties"]
             .as_object()
@@ -240,6 +242,7 @@ fn config_requires_jimu_key_and_resolves_session_or_loopback() {
             jimu_group_name: None,
             base_url: Some("https://relay.example.com/v1".into()),
             api_key: Some("sk-legacy-custom".into()),
+            return_preview: false,
         })
         .expect("write legacy config");
         let err_legacy = resolve_runtime_config().expect_err("legacy source must error");
@@ -269,6 +272,7 @@ fn config_requires_jimu_key_and_resolves_session_or_loopback() {
         jimu_group_name: Some("生图专线".into()),
         base_url: Some("https://relay.example.com/v1/responses".into()),
         api_key: None,
+        return_preview: false,
     })
     .expect("write jimu config");
 
@@ -290,6 +294,7 @@ fn config_requires_jimu_key_and_resolves_session_or_loopback() {
         jimu_group_name: None,
         base_url: Some("http://127.0.0.1:15721/v1".into()),
         api_key: None,
+        return_preview: false,
     })
     .expect("write loopback jimu config");
     let cfg = resolve_runtime_config().expect("loopback fallback");
@@ -306,6 +311,7 @@ fn config_requires_jimu_key_and_resolves_session_or_loopback() {
         jimu_group_name: None,
         base_url: Some("https://api.jimu88.com/v1".into()),
         api_key: None,
+        return_preview: false,
     })
     .expect("write missing key jimu config");
     assert!(resolve_runtime_config().is_err());
@@ -514,6 +520,7 @@ async fn generate_and_edit_image_against_mock_http_server_and_redact_secrets() {
         jimu_group_name: Some("生图专线".into()),
         base_url: Some(format!("http://{addr}/v1")),
         api_key: Some(secret_key.to_string()),
+        return_preview: false,
     })
     .expect("save image mcp config");
 
@@ -541,7 +548,8 @@ async fn generate_and_edit_image_against_mock_http_server_and_redact_secrets() {
     assert!(gen_res.files[1].path.ends_with("cat-2.webp"));
     assert_eq!(std::fs::read(&gen_res.files[1].path).unwrap(), WEBP_BYTES);
     assert_eq!(gen_res.revised_prompts, vec!["a cute orange cat"]);
-    assert!(gen_res.instruction.contains("view_image"));
+    assert!(gen_res.instruction.contains("preview_image"));
+    assert!(gen_res.instruction.contains("Do NOT call view_image"));
 
     // 2. Test edit_image with multiple images + PNG mask
     let img1 = out_dir.join("src1.png");
@@ -607,6 +615,7 @@ async fn generate_and_edit_image_against_mock_http_server_and_redact_secrets() {
         jimu_group_name: Some("生图专线".into()),
         base_url: Some(format!("http://{addr}/fail/v1")),
         api_key: Some(secret_key.to_string()),
+        return_preview: false,
     })
     .expect("write failing image mcp config");
 
@@ -712,6 +721,7 @@ async fn generate_image_downloads_remote_url_and_honors_jimu_image_model_env() {
         jimu_group_name: None,
         base_url: Some(format!("http://{addr}/v1")),
         api_key: None,
+        return_preview: false,
     })
     .expect("save image mcp config");
 
@@ -830,6 +840,7 @@ async fn stored_image_mcp_config_dynamically_switches_group_key_and_model_withou
         jimu_group_name: Some("生图分组".into()),
         base_url: Some(format!("http://{addr}/v1")),
         api_key: Some("sk-jimu-image-group-secret".into()),
+        return_preview: false,
     })
     .expect("save jimu config");
 
@@ -860,6 +871,7 @@ async fn stored_image_mcp_config_dynamically_switches_group_key_and_model_withou
         jimu_group_name: Some("生图分组".into()),
         base_url: Some(format!("http://{addr}/v1")),
         api_key: Some("sk-jimu-image-group-secret".into()),
+        return_preview: false,
     })
     .expect("update jimu config");
 
@@ -908,6 +920,7 @@ async fn stored_image_mcp_config_dynamically_switches_group_key_and_model_withou
         jimu_group_name: None,
         base_url: Some(format!("http://{addr}/custom/v1")),
         api_key: Some("sk-custom-super-secret-888".into()),
+        return_preview: false,
     })
     .expect("save legacy custom config");
     assert!(resolve_runtime_config().is_err());
@@ -921,6 +934,7 @@ async fn stored_image_mcp_config_dynamically_switches_group_key_and_model_withou
         jimu_group_name: Some("生图分组".into()),
         base_url: Some(format!("http://{addr}/custom/v1")),
         api_key: Some("sk-jimu-super-secret-888".into()),
+        return_preview: false,
     })
     .expect("save failing jimu config");
 
@@ -936,4 +950,245 @@ async fn stored_image_mcp_config_dynamically_switches_group_key_and_model_withou
     );
 
     server_handle.abort();
+}
+
+fn build_high_entropy_png(width: u32, height: u32) -> Vec<u8> {
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    let img = image::RgbImage::from_fn(width, height, |x, y| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add((x as u64).wrapping_mul(31) ^ (y as u64).wrapping_mul(131) ^ 1442695040888963407);
+        let r = ((state >> 24) as u8).wrapping_add((x / 3) as u8);
+        let g = ((state >> 16) as u8).wrapping_add((y / 5) as u8);
+        let b = (state >> 8) as u8;
+        image::Rgb([r, g, b])
+    });
+    let mut bytes = Vec::new();
+    image::DynamicImage::ImageRgb8(img)
+        .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .expect("encode test png");
+    bytes
+}
+
+#[tokio::test]
+#[serial]
+async fn large_image_saved_losslessly_and_preview_is_under_150kb() {
+    use super::preview::{encode_lightweight_preview, DEFAULT_PREVIEW_MAX_SIDE, DEFAULT_PREVIEW_QUALITY, MAX_PREVIEW_BYTES};
+
+    let home = TestHome::new();
+    let codex_home = home.path().join(".codex");
+    std::fs::create_dir_all(&codex_home).expect("mkdir codex");
+
+    // 构造真实高熵大图 PNG（> 300 KB，尺寸 2400x1800）
+    let raw_png = build_high_entropy_png(2400, 1800);
+    assert!(raw_png.len() > 300 * 1024, "expected large PNG, got {}", raw_png.len());
+    let encoded_png_b64 = STANDARD.encode(&raw_png);
+
+    let router = Router::new().route(
+        "/v1/images/generations",
+        post(move || {
+            let b64 = encoded_png_b64.clone();
+            async move {
+                (
+                    StatusCode::OK,
+                    Json(json!({ "data": [{ "b64_json": b64 }] })),
+                )
+            }
+        }),
+    );
+
+    let (addr, server_handle) = spawn_mock_image_server(router).await;
+    let _env = EnvVars::new()
+        .set("CODEX_HOME", &codex_home)
+        .remove("JIMU_IMAGE_CONFIG_PATH")
+        .remove("JIMU_IMAGE_MODEL");
+
+    save_stored_image_mcp_config(&StoredImageMcpConfig {
+        auth_source: ImageAuthSource::JimuKey,
+        model: None,
+        jimu_key_id: Some(1),
+        jimu_key_name: Some("test-img".into()),
+        jimu_group_id: Some(1),
+        jimu_group_name: Some("生图".into()),
+        base_url: Some(format!("http://{addr}/v1")),
+        api_key: Some("sk-test-lossless".into()),
+        return_preview: false,
+    })
+    .expect("save config");
+
+    // 1. 默认 return_preview=false：无损落盘 + 仅返回文本元数据（无 image 块）
+    let out1 = home.path().join("hero-no-preview.png");
+    let resp1 = handle_message(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "generate_image",
+                "arguments": {
+                    "prompt": "product shot",
+                    "output_path": out1.to_string_lossy()
+                }
+            }
+        })
+        .to_string()
+        .as_bytes(),
+    )
+    .await
+    .expect("rpc resp1");
+    assert_eq!(resp1["result"]["isError"], false);
+    let content1 = resp1["result"]["content"].as_array().unwrap();
+    assert_eq!(content1.len(), 1);
+    let meta1: Value = serde_json::from_str(content1[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(meta1["files"][0]["width"], 2400);
+    assert_eq!(meta1["files"][0]["height"], 1800);
+    assert_eq!(meta1["files"][0]["bytes"], raw_png.len());
+    assert_eq!(std::fs::read(&out1).unwrap(), raw_png);
+
+    // 2. return_preview=true：落盘字节仍然无损，响应附带 <=150KB 且长边 <=1024px 的 JPEG 预览块
+    let out2 = home.path().join("hero-with-preview.png");
+    let resp2 = handle_message(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "generate_image",
+                "arguments": {
+                    "prompt": "product shot with preview",
+                    "output_path": out2.to_string_lossy(),
+                    "return_preview": true
+                }
+            }
+        })
+        .to_string()
+        .as_bytes(),
+    )
+    .await
+    .expect("rpc resp2");
+    assert_eq!(resp2["result"]["isError"], false);
+    assert_eq!(std::fs::read(&out2).unwrap(), raw_png);
+
+    let content2 = resp2["result"]["content"].as_array().unwrap();
+    assert_eq!(content2.len(), 2);
+    assert_eq!(content2[1]["type"], "image");
+    assert_eq!(content2[1]["mimeType"], "image/jpeg");
+    let preview_jpeg = STANDARD
+        .decode(content2[1]["data"].as_str().unwrap())
+        .expect("decode preview base64");
+    assert!(
+        preview_jpeg.len() <= MAX_PREVIEW_BYTES,
+        "preview exceeded 150KB: {} bytes",
+        preview_jpeg.len()
+    );
+    let decoded_preview = image::load_from_memory(&preview_jpeg).expect("decode preview jpeg");
+    assert!(decoded_preview.width().max(decoded_preview.height()) <= DEFAULT_PREVIEW_MAX_SIDE);
+
+    // 3. 透明 RGBA PNG 预览必须铺白底，不能发黑
+    let rgba = image::RgbaImage::from_fn(400, 400, |x, y| {
+        if (150..250).contains(&x) && (150..250).contains(&y) {
+            image::Rgba([220, 40, 40, 255])
+        } else {
+            image::Rgba([0, 0, 0, 0])
+        }
+    });
+    let mut rgba_png = Vec::new();
+    image::DynamicImage::ImageRgba8(rgba)
+        .write_to(&mut Cursor::new(&mut rgba_png), image::ImageFormat::Png)
+        .unwrap();
+    let white_bg_preview = encode_lightweight_preview(
+        &rgba_png,
+        DEFAULT_PREVIEW_MAX_SIDE,
+        DEFAULT_PREVIEW_QUALITY,
+        MAX_PREVIEW_BYTES,
+    )
+    .expect("encode rgba preview");
+    let decoded_rgba_preview = image::load_from_memory(&white_bg_preview.jpeg_bytes)
+        .unwrap()
+        .to_rgb8();
+    let corner = decoded_rgba_preview.get_pixel(10, 10);
+    assert!(
+        corner[0] >= 250 && corner[1] >= 250 && corner[2] >= 250,
+        "expected white background on transparent corner, got {corner:?}"
+    );
+
+    server_handle.abort();
+}
+
+#[tokio::test]
+#[serial]
+async fn preview_image_tool_is_readonly_enforces_batch_limit_and_compresses_payload() {
+    use super::preview::{DEFAULT_PREVIEW_MAX_SIDE, MAX_PREVIEW_BYTES};
+
+    let tools = tools_list_value();
+    let tool_list = tools["tools"].as_array().unwrap();
+    assert!(tool_list.iter().any(|t| t["name"] == "preview_image"));
+    for tool in tool_list {
+        assert!(tool["inputSchema"]["properties"].get("model").is_none());
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let src_path = temp.path().join("nas-original.png");
+    let raw_png = build_high_entropy_png(2000, 1500);
+    std::fs::write(&src_path, &raw_png).unwrap();
+
+    // 正常预览 1 张：只读不改源文件，体积 <=150KB，长边 <=1024px
+    let ok_resp = handle_message(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "preview_image",
+                "arguments": {
+                    "paths": [src_path.to_string_lossy()]
+                }
+            }
+        })
+        .to_string()
+        .as_bytes(),
+    )
+    .await
+    .expect("preview_image resp");
+    assert_eq!(ok_resp["result"]["isError"], false);
+    assert_eq!(std::fs::read(&src_path).unwrap(), raw_png);
+
+    let content = ok_resp["result"]["content"].as_array().unwrap();
+    assert_eq!(content.len(), 2);
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["mimeType"], "image/jpeg");
+    let jpeg_bytes = STANDARD
+        .decode(content[1]["data"].as_str().unwrap())
+        .unwrap();
+    assert!(jpeg_bytes.len() <= MAX_PREVIEW_BYTES);
+    let preview_img = image::load_from_memory(&jpeg_bytes).unwrap();
+    assert!(preview_img.width().max(preview_img.height()) <= DEFAULT_PREVIEW_MAX_SIDE);
+
+    let meta: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(meta["files"][0]["originalWidth"], 2000);
+    assert_eq!(meta["files"][0]["originalHeight"], 1500);
+    assert_eq!(meta["files"][0]["originalBytes"], raw_png.len());
+    assert!(meta["files"][0]["previewBytes"].as_u64().unwrap() <= MAX_PREVIEW_BYTES as u64);
+
+    // 超过 4 张应返回明确错误提示分批预览
+    let too_many_resp = handle_message(
+        json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "preview_image",
+                "arguments": {
+                    "paths": ["a.png", "b.png", "c.png", "d.png", "e.png"]
+                }
+            }
+        })
+        .to_string()
+        .as_bytes(),
+    )
+    .await
+    .expect("too many preview resp");
+    assert_eq!(too_many_resp["result"]["isError"], true);
+    let err_text = too_many_resp["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(err_text.contains("at most 4"), "{err_text}");
 }

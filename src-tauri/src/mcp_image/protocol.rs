@@ -218,6 +218,33 @@ fn common_option_properties() -> serde_json::Map<String, Value> {
             "description": "Whether to overwrite an existing file at output_path (default false; adds -2, -3 suffix on collision)."
         }),
     );
+    props.insert(
+        "return_preview".to_string(),
+        json!({
+            "type": "boolean",
+            "description": "Optional override controlling whether a lightweight JPEG preview (<=150 KB, long side <=1024px) is attached to the MCP response. Saved disk output is always lossless. Defaults to user setting (false)."
+        }),
+    );
+    props.insert(
+        "preview_max_side".to_string(),
+        json!({
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 1536,
+            "default": 1024,
+            "description": "Optional maximum long-edge pixels for attached JPEG preview (256-1536, default 1024)."
+        }),
+    );
+    props.insert(
+        "preview_quality".to_string(),
+        json!({
+            "type": "integer",
+            "minimum": 40,
+            "maximum": 90,
+            "default": 78,
+            "description": "Optional initial JPEG quality for attached preview (40-90, default 78; auto-lowered if needed to stay <=150 KB)."
+        }),
+    );
     props
 }
 
@@ -246,7 +273,7 @@ pub fn tools_list_value() -> Value {
             "type": "array",
             "items": { "type": "string" },
             "minItems": 1,
-            "description": "Local file path(s) of source image(s) (PNG, JPEG, or WEBP) to edit or combine."
+            "description": "Local file path(s) of original high-resolution source image(s) (PNG, JPEG, or WEBP) to edit or combine."
         }),
     );
     edit_props.insert(
@@ -258,12 +285,40 @@ pub fn tools_list_value() -> Value {
     );
     edit_props.extend(common_option_properties());
 
+    let preview_props = json!({
+        "paths": {
+            "type": "array",
+            "items": { "type": "string" },
+            "minItems": 1,
+            "maxItems": 4,
+            "description": "Local/NAS image file path(s) to preview (at most 4 per call to keep context compact)."
+        },
+        "path": {
+            "type": "string",
+            "description": "Optional single local/NAS image file path to preview when 'paths' is omitted."
+        },
+        "max_side": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 1536,
+            "default": 1024,
+            "description": "Optional maximum long-edge pixels for the JPEG preview (256-1536, default 1024)."
+        },
+        "quality": {
+            "type": "integer",
+            "minimum": 40,
+            "maximum": 90,
+            "default": 78,
+            "description": "Optional initial JPEG quality for the preview (40-90, default 78; auto-lowered to stay <=150 KB)."
+        }
+    });
+
     // 刻意不暴露 `model` 字段：模型由服务端锁定，防止模型幻觉覆盖。
     json!({
         "tools": [
             {
                 "name": "generate_image",
-                "description": "Generate one or more new images from a text prompt and save them as local files. Use for drawing, illustrating, posters, icons, UI mockups, and text-to-image requests. After calling, immediately call view_image on the returned path(s).",
+                "description": "Generate one or more new images from a text prompt and save them losslessly as local files. Returns file metadata by default (path, format, bytes, width, height) to avoid inflating context; pass return_preview: true or call preview_image afterwards if visual inspection is needed instead of calling view_image on large full-resolution files.",
                 "inputSchema": {
                     "type": "object",
                     "properties": gen_props,
@@ -272,11 +327,19 @@ pub fn tools_list_value() -> Value {
             },
             {
                 "name": "edit_image",
-                "description": "Edit, retouch, restyle, or change the background of one or more local images using a text prompt and optional PNG mask, saving the output locally. After calling, immediately call view_image on the returned path(s).",
+                "description": "Edit, retouch, restyle, or change the background of one or more local images using a text prompt and optional PNG mask. Always pass the original high-resolution source path(s) in `images`; outputs are saved losslessly to disk. Pass return_preview: true or call preview_image afterwards if visual inspection is needed instead of calling view_image on large full-resolution files.",
                 "inputSchema": {
                     "type": "object",
                     "properties": edit_props,
                     "required": ["prompt", "images"]
+                }
+            },
+            {
+                "name": "preview_image",
+                "description": "Read-only lightweight preview tool for local/NAS images (max 4 images per call). Returns original dimensions/size plus compressed JPEG preview(s) (long side <=1024px, <=150 KB each) without modifying source files. Use this instead of view_image when browsing multiple high-resolution source or output images.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": preview_props
                 }
             }
         ]
@@ -302,7 +365,7 @@ fn initialize_result(params: Option<&Value>) -> Value {
             "name": "jimu-image",
             "version": env!("CARGO_PKG_VERSION")
         },
-        "instructions": "Image generation and editing MCP server (`jimu_image`). Whenever the user asks to draw, paint, illustrate, generate an image, create artwork/posters/icons, or edit/retouch/modify/change background of an image (画, 画一只, 画一张, 画个, 帮我画, 画图, 生图, 出图, 配图, 改图, 修图, P图, 换背景, draw, paint, illustrate, generate image, edit image), call `generate_image` or `edit_image` directly instead of writing ad-hoc scripts. Do NOT pass a `model` parameter; the backend enforces the configured image model. Once a tool succeeds, immediately call `view_image` on every returned local file path and share the local path(s) with the user."
+        "instructions": "Image generation, editing, and lightweight preview MCP server (`jimu_image`). Whenever the user asks to draw, paint, illustrate, generate an image, create artwork/posters/icons, or edit/retouch/modify/change background of an image (画, 画一只, 画一张, 画个, 帮我画, 画图, 生图, 出图, 配图, 改图, 修图, P图, 换背景, draw, paint, illustrate, generate image, edit image), call `generate_image` or `edit_image` directly instead of writing ad-hoc scripts. Do NOT pass a `model` parameter; the backend enforces the configured image model. Context-bandwidth rules: (1) Saved outputs are always lossless on disk. When browsing local/NAS originals or inspecting generated outputs, prefer `preview_image` (max 4 per call, <=150 KB JPEG) or `return_preview: true` instead of calling `view_image` repeatedly on multi-MB full-resolution files. (2) Always pass the original high-resolution source file path(s) to `edit_image`. (3) For batch tasks with more than 5 images, split into small batches and keep `return_preview: false` unless inspecting key outputs."
     })
 }
 
@@ -378,9 +441,25 @@ pub async fn handle_message(raw: &[u8]) -> Option<Value> {
             let empty_args = Value::Object(serde_json::Map::new());
             let args = params_obj.get("arguments").unwrap_or(&empty_args);
 
-            let outcome = match tool_name {
-                "generate_image" => api::generate_image(args).await,
-                "edit_image" => api::edit_image(args).await,
+            let outcome: Result<(String, Vec<api::McpImageBlock>), String> = match tool_name {
+                "generate_image" => api::generate_image(args).await.map(|mut res| {
+                    let images = std::mem::take(&mut res.preview_images);
+                    let text = serde_json::to_string_pretty(&res)
+                        .unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"));
+                    (text, images)
+                }),
+                "edit_image" => api::edit_image(args).await.map(|mut res| {
+                    let images = std::mem::take(&mut res.preview_images);
+                    let text = serde_json::to_string_pretty(&res)
+                        .unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"));
+                    (text, images)
+                }),
+                "preview_image" => api::preview_image(args).await.map(|mut res| {
+                    let images = std::mem::take(&mut res.preview_images);
+                    let text = serde_json::to_string_pretty(&res)
+                        .unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"));
+                    (text, images)
+                }),
                 other => {
                     return Some(jsonrpc_error(
                         id,
@@ -391,13 +470,19 @@ pub async fn handle_message(raw: &[u8]) -> Option<Value> {
             };
 
             match outcome {
-                Ok(res) => {
-                    let text = serde_json::to_string_pretty(&res)
-                        .unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"));
+                Ok((text, images)) => {
+                    let mut content = vec![json!({ "type": "text", "text": text })];
+                    for img in images {
+                        content.push(json!({
+                            "type": "image",
+                            "data": img.data,
+                            "mimeType": img.mime_type,
+                        }));
+                    }
                     Some(jsonrpc_result(
                         id,
                         json!({
-                            "content": [{ "type": "text", "text": text }],
+                            "content": content,
                             "isError": false
                         }),
                     ))

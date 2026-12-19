@@ -899,6 +899,7 @@ export const handlers = [
       baseUrl: "https://api.jimu88.com/v1",
       apiKeyMasked: null,
       hasApiKey: false,
+      returnPreview: false,
       configPath: "/tmp/.jimu-now/codex-image-mcp.json",
     }),
   ),
@@ -910,6 +911,7 @@ export const handlers = [
           authSource: string;
           model?: string | null;
           jimuKeyId?: number | null;
+          returnPreview?: boolean;
         };
       }>(request);
       const hasKey = input.jimuKeyId != null;
@@ -924,6 +926,7 @@ export const handlers = [
         baseUrl: "https://api.jimu88.com/v1",
         apiKeyMasked: hasKey ? "sk-***" : null,
         hasApiKey: hasKey,
+        returnPreview: Boolean(input.returnPreview),
         configPath: "/tmp/.jimu-now/codex-image-mcp.json",
       });
     },

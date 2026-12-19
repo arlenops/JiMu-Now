@@ -11,10 +11,16 @@ use super::config::{
     default_output_dir, expand_tilde, is_loopback_url, resolve_runtime_config, sanitize_text,
     sanitize_url_for_error, ImageApiConfig,
 };
+use super::preview::{
+    encode_lightweight_preview, probe_image_dimensions, DEFAULT_PREVIEW_MAX_SIDE,
+    DEFAULT_PREVIEW_QUALITY, MAX_PREVIEW_BYTES, MAX_PREVIEW_MAX_SIDE, MAX_PREVIEW_QUALITY,
+    MIN_PREVIEW_MAX_SIDE, MIN_PREVIEW_QUALITY,
+};
 
 const API_TIMEOUT: Duration = Duration::from_secs(210);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_ERROR_BODY_CHARS: usize = 2000;
+const MAX_PREVIEW_BATCH_SIZE: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageFormat {
@@ -73,12 +79,28 @@ pub fn detect_image_format(bytes: &[u8]) -> Option<ImageFormat> {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct McpImageBlock {
+    pub data: String,
+    pub mime_type: &'static str,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedImageFile {
     pub path: String,
     pub format: String,
     pub bytes: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_height: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -88,6 +110,31 @@ pub struct ImageToolResult {
     pub files: Vec<SavedImageFile>,
     pub revised_prompts: Vec<String>,
     pub instruction: String,
+    #[serde(skip)]
+    pub preview_images: Vec<McpImageBlock>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewImageFile {
+    pub path: String,
+    pub format: String,
+    pub original_bytes: usize,
+    pub original_width: u32,
+    pub original_height: u32,
+    pub preview_bytes: usize,
+    pub preview_width: u32,
+    pub preview_height: u32,
+    pub quality_used: u8,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewToolResult {
+    pub files: Vec<PreviewImageFile>,
+    pub instruction: String,
+    #[serde(skip)]
+    pub preview_images: Vec<McpImageBlock>,
 }
 
 #[derive(Debug)]
@@ -102,6 +149,9 @@ struct CommonOptions {
     response_format: Option<String>,
     n: Option<u8>,
     overwrite: bool,
+    return_preview: Option<bool>,
+    preview_max_side: Option<u32>,
+    preview_quality: Option<u8>,
 }
 
 fn optional_non_empty_str(
@@ -186,6 +236,28 @@ fn parse_common_options(args: &Value) -> Result<CommonOptions, String> {
             .ok_or_else(|| "Parameter 'overwrite' must be a boolean".to_string())?,
     };
 
+    let return_preview = match obj.get("return_preview") {
+        None | Some(Value::Null) => None,
+        Some(val) => Some(
+            val.as_bool()
+                .ok_or_else(|| "Parameter 'return_preview' must be a boolean".to_string())?,
+        ),
+    };
+
+    let preview_max_side = parse_optional_u32_range(
+        obj,
+        "preview_max_side",
+        MIN_PREVIEW_MAX_SIDE,
+        MAX_PREVIEW_MAX_SIDE,
+    )?;
+    let preview_quality = parse_optional_u32_range(
+        obj,
+        "preview_quality",
+        u32::from(MIN_PREVIEW_QUALITY),
+        u32::from(MAX_PREVIEW_QUALITY),
+    )?
+    .map(|v| v as u8);
+
     Ok(CommonOptions {
         prompt,
         output_path,
@@ -197,7 +269,32 @@ fn parse_common_options(args: &Value) -> Result<CommonOptions, String> {
         response_format,
         n,
         overwrite,
+        return_preview,
+        preview_max_side,
+        preview_quality,
     })
+}
+
+fn parse_optional_u32_range(
+    obj: &serde_json::Map<String, Value>,
+    key: &str,
+    min: u32,
+    max: u32,
+) -> Result<Option<u32>, String> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(val) => {
+            let num = val
+                .as_u64()
+                .ok_or_else(|| format!("Parameter '{key}' must be an integer between {min} and {max}"))?;
+            if num < u64::from(min) || num > u64::from(max) {
+                return Err(format!(
+                    "Parameter '{key}' must be between {min} and {max}, got {num}"
+                ));
+            }
+            Ok(Some(num as u32))
+        }
+    }
 }
 
 fn build_http_client(timeout: Duration, no_proxy: bool) -> Result<reqwest::Client, String> {
@@ -506,6 +603,11 @@ async fn handle_api_response(
     let mut used_paths = HashSet::new();
     let mut saved_files = Vec::with_capacity(items.len());
     let mut revised_prompts = Vec::new();
+    let mut preview_images = Vec::new();
+
+    let should_preview = opts.return_preview.unwrap_or(cfg.return_preview);
+    let preview_max_side = opts.preview_max_side.unwrap_or(DEFAULT_PREVIEW_MAX_SIDE);
+    let preview_quality = opts.preview_quality.unwrap_or(DEFAULT_PREVIEW_QUALITY);
 
     for (index, item) in items.iter().enumerate() {
         if let Some(rp) = item
@@ -546,21 +648,157 @@ async fn handle_api_response(
                 )
             })?;
         }
+        // 落盘成品图始终写入上游原始字节，不做任何有损重编码。
         std::fs::write(&target_path, &image_bytes)
             .map_err(|e| format!("Failed to write image '{}': {e}", target_path.display()))?;
+
+        let dims = probe_image_dimensions(&image_bytes);
+        let mut preview_bytes = None;
+        let mut preview_width = None;
+        let mut preview_height = None;
+
+        if should_preview {
+            match encode_lightweight_preview(
+                &image_bytes,
+                preview_max_side,
+                preview_quality,
+                MAX_PREVIEW_BYTES,
+            ) {
+                Ok(preview) => {
+                    preview_bytes = Some(preview.jpeg_bytes.len());
+                    preview_width = Some(preview.preview_width);
+                    preview_height = Some(preview.preview_height);
+                    preview_images.push(McpImageBlock {
+                        data: preview.base64,
+                        mime_type: preview.mime_type,
+                    });
+                }
+                Err(err) => {
+                    eprintln!(
+                        "[jimu-image] preview encode skipped for '{}': {err}",
+                        target_path.display()
+                    );
+                }
+            }
+        }
 
         saved_files.push(SavedImageFile {
             path: target_path.to_string_lossy().to_string(),
             format: actual_format.as_format_str().to_string(),
             bytes: image_bytes.len(),
+            width: dims.map(|(w, _)| w),
+            height: dims.map(|(_, h)| h),
+            preview_bytes,
+            preview_width,
+            preview_height,
         });
     }
+
+    let instruction = if !preview_images.is_empty() {
+        "Images saved losslessly to disk with lightweight JPEG preview(s) (<=150 KB) attached to this response. Do NOT call view_image on the full-resolution saved file path(s); inspect the attached preview(s) directly and report the exact saved local path(s)."
+            .to_string()
+    } else {
+        "Images saved losslessly to disk. Only file metadata is returned by default to avoid bloating conversation context. Do NOT call view_image on large full-resolution saved files; if visual inspection is needed, call preview_image on the returned path(s) instead, and report the exact saved local path(s)."
+            .to_string()
+    };
 
     Ok(ImageToolResult {
         model: cfg.model.clone(),
         files: saved_files,
         revised_prompts,
-        instruction: "Images saved locally. Immediately call view_image on each returned file path to inspect and show the image(s) to the user, and report the exact local file path(s).".to_string(),
+        instruction,
+        preview_images,
+    })
+}
+
+/// 只读读取本地/NAS 图片并返回轻量 JPEG 预览图（<=150 KB），绝不修改源文件。
+pub async fn preview_image(args: &Value) -> Result<PreviewToolResult, String> {
+    let obj = args
+        .as_object()
+        .ok_or_else(|| "Tool arguments must be a JSON object".to_string())?;
+
+    let mut raw_paths: Vec<String> = Vec::new();
+    if let Some(arr) = obj.get("paths") {
+        let items = arr
+            .as_array()
+            .ok_or_else(|| "Parameter 'paths' must be an array of local image paths".to_string())?;
+        for (idx, item) in items.iter().enumerate() {
+            let p = item
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("paths[{idx}] must be a non-empty path string"))?;
+            raw_paths.push(p.to_string());
+        }
+    }
+    if let Some(single) = optional_non_empty_str(obj, "path")? {
+        if !raw_paths.contains(&single) {
+            raw_paths.push(single);
+        }
+    }
+
+    if raw_paths.is_empty() {
+        return Err("Provide 'paths' (array of local image paths) or 'path' (single local image path)".to_string());
+    }
+    if raw_paths.len() > MAX_PREVIEW_BATCH_SIZE {
+        return Err(format!(
+            "preview_image supports at most {MAX_PREVIEW_BATCH_SIZE} images per call to keep context compact (got {}). Please preview them in smaller batches.",
+            raw_paths.len()
+        ));
+    }
+
+    let max_side = parse_optional_u32_range(
+        obj,
+        "max_side",
+        MIN_PREVIEW_MAX_SIDE,
+        MAX_PREVIEW_MAX_SIDE,
+    )?
+    .unwrap_or(DEFAULT_PREVIEW_MAX_SIDE);
+    let quality = parse_optional_u32_range(
+        obj,
+        "quality",
+        u32::from(MIN_PREVIEW_QUALITY),
+        u32::from(MAX_PREVIEW_QUALITY),
+    )?
+    .map(|v| v as u8)
+    .unwrap_or(DEFAULT_PREVIEW_QUALITY);
+
+    let mut files = Vec::with_capacity(raw_paths.len());
+    let mut preview_images = Vec::with_capacity(raw_paths.len());
+
+    for raw in raw_paths {
+        let expanded = expand_tilde(&raw);
+        let bytes = std::fs::read(&expanded)
+            .map_err(|e| format!("Failed to read image '{}': {e}", expanded.display()))?;
+        let format = detect_image_format(&bytes)
+            .map(|f| f.as_format_str())
+            .unwrap_or("unknown")
+            .to_string();
+        let preview = encode_lightweight_preview(&bytes, max_side, quality, MAX_PREVIEW_BYTES)
+            .map_err(|e| format!("Failed to preview '{}': {e}", expanded.display()))?;
+
+        files.push(PreviewImageFile {
+            path: expanded.to_string_lossy().to_string(),
+            format,
+            original_bytes: bytes.len(),
+            original_width: preview.original_width,
+            original_height: preview.original_height,
+            preview_bytes: preview.jpeg_bytes.len(),
+            preview_width: preview.preview_width,
+            preview_height: preview.preview_height,
+            quality_used: preview.quality_used,
+        });
+        preview_images.push(McpImageBlock {
+            data: preview.base64,
+            mime_type: preview.mime_type,
+        });
+    }
+
+    Ok(PreviewToolResult {
+        files,
+        instruction: "Lightweight JPEG preview(s) attached (<=150 KB each, source files untouched). Do NOT call view_image on the original large files. When calling edit_image, still pass the original high-resolution source path(s). For batches larger than 5 images, process and preview in small batches."
+            .to_string(),
+        preview_images,
     })
 }
 

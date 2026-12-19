@@ -1849,7 +1849,7 @@ export function CodexFormFields({
           placeholder={t("providerForm.codexApiEndpointPlaceholder")}
           help={
             isCodexEndpointLocked
-              ? "已锁定为 JiMu-API 节点 (https://api.jimu88.com/v1)"
+              ? "已锁定为 JiMu-API 节点 (api.jimu88.com / api2.jimu88.com)"
               : t("providerForm.codexApiHint")
           }
           onManageClick={

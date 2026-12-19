@@ -34,6 +34,7 @@ export interface CodexImageMcpConfigView {
   baseUrl?: string | null;
   apiKeyMasked?: string | null;
   hasApiKey: boolean;
+  returnPreview?: boolean;
   configPath: string;
 }
 
@@ -41,6 +42,7 @@ export interface SaveCodexImageMcpConfigInput {
   authSource: CodexImageAuthSource;
   model?: string | null;
   jimuKeyId?: number | null;
+  returnPreview?: boolean;
 }
 
 export interface FetchCodexImageModelsInput {

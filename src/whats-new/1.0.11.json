@@ -1,0 +1,26 @@
+{
+  "version": "1.0.11",
+  "items": [
+    {
+      "type": "improve",
+      "zh": "生图 MCP 支持无损落盘与 150KB 内轻量预览图",
+      "zh-TW": "生圖 MCP 支援無損存檔與 150KB 內輕量預覽圖",
+      "ja": "画像生成 MCP で無損保存と 150KB 以下の軽量プレビューに対応",
+      "en": "Lossless disk saves with optional <=150KB JPEG previews in Image MCP"
+    },
+    {
+      "type": "new",
+      "zh": "新增 preview_image 工具，避免原图撑爆对话上下文",
+      "zh-TW": "新增 preview_image 工具，避免原圖撐爆對話上下文",
+      "ja": "元画像を変えず軽量表示できる preview_image ツールを追加",
+      "en": "Added read-only preview_image tool to inspect local images under 150KB"
+    },
+    {
+      "type": "new",
+      "zh": "新增大图/批量专线 api2.jimu88.com 一键切换",
+      "zh-TW": "新增大圖/批次專線 api2.jimu88.com 一鍵切換",
+      "ja": "大容量・一括処理専用 api2.jimu88.com 回線への切替に対応",
+      "en": "Added one-click switch to api2.jimu88.com for large-image batch workloads"
+    }
+  ]
+}

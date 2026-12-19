@@ -42,6 +42,8 @@ pub struct StoredImageMcpConfig {
     pub base_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
+    #[serde(default)]
+    pub return_preview: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +55,7 @@ pub struct ImageApiConfig {
     pub api_key: String,
     pub model: String,
     pub is_loopback: bool,
+    pub return_preview: bool,
     pub secrets: Vec<String>,
 }
 
@@ -314,6 +317,7 @@ pub fn resolve_runtime_config() -> Result<ImageApiConfig, String> {
                 api_key,
                 model,
                 is_loopback,
+                return_preview: cfg.return_preview,
                 secrets,
             })
         }

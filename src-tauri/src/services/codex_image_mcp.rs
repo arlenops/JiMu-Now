@@ -62,6 +62,7 @@ pub struct CodexImageMcpConfigView {
     pub base_url: Option<String>,
     pub api_key_masked: Option<String>,
     pub has_api_key: bool,
+    pub return_preview: bool,
     pub config_path: String,
 }
 
@@ -77,6 +78,8 @@ pub struct SaveCodexImageMcpConfigInput {
     pub base_url: Option<String>,
     #[serde(default)]
     pub api_key: Option<String>,
+    #[serde(default)]
+    pub return_preview: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -192,6 +195,24 @@ fn apply_image_config_env_override(server_spec: &mut Value) -> bool {
     }
 }
 
+fn ensure_managed_image_mcp_tools(server_spec: &mut Value) -> bool {
+    let Some(obj) = server_spec.as_object_mut() else {
+        return false;
+    };
+    let tools_entry = obj.entry("tools".to_string()).or_insert_with(|| json!({}));
+    let Some(tools_map) = tools_entry.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    for tool_name in ["generate_image", "edit_image", "preview_image"] {
+        if !tools_map.contains_key(tool_name) {
+            tools_map.insert(tool_name.to_string(), json!({ "approval_mode": "approve" }));
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn build_jimu_image_mcp_spec(command: &str) -> Value {
     let mut spec = json!({
         "type": "stdio",
@@ -202,7 +223,8 @@ fn build_jimu_image_mcp_spec(command: &str) -> Value {
         "default_tools_approval_mode": "approve",
         "tools": {
             "generate_image": { "approval_mode": "approve" },
-            "edit_image": { "approval_mode": "approve" }
+            "edit_image": { "approval_mode": "approve" },
+            "preview_image": { "approval_mode": "approve" }
         }
     });
     apply_image_config_env_override(&mut spec);
@@ -481,7 +503,8 @@ fn ensure_mcp_on_startup(state: &AppState) -> Result<(), AppError> {
             }
         }
         let env_changed = apply_image_config_env_override(&mut updated.server);
-        if command_changed || env_changed {
+        let tools_changed = ensure_managed_image_mcp_tools(&mut updated.server);
+        if command_changed || env_changed || tools_changed {
             state.db.save_mcp_server(&updated)?;
             if updated.apps.codex {
                 crate::mcp::sync_single_server_to_codex(JIMU_IMAGE_MCP_SERVER_ID, &updated.server)?;
@@ -707,6 +730,7 @@ fn enable_codex_image_enhancements(state: &AppState) -> Result<(), AppError> {
             obj.insert("command".to_string(), json!(current_exe));
         }
         apply_image_config_env_override(&mut updated.server);
+        ensure_managed_image_mcp_tools(&mut updated.server);
         updated.apps.codex = true;
         state.db.save_mcp_server(&updated)?;
         crate::mcp::sync_single_server_to_codex(JIMU_IMAGE_MCP_SERVER_ID, &updated.server)?;
@@ -889,6 +913,7 @@ fn stored_config_to_view(stored: Option<StoredImageMcpConfig>) -> CodexImageMcpC
         base_url: Some(DEFAULT_JIMU_IMAGE_BASE_URL.to_string()),
         api_key_masked,
         has_api_key,
+        return_preview: cfg.return_preview,
         config_path: resolve_image_config_path().to_string_lossy().to_string(),
     }
 }
@@ -914,6 +939,7 @@ pub async fn save_codex_image_mcp_config(
         .map_err(AppError::Message)?
         .unwrap_or_default();
     let model = trim_opt(input.model.as_deref());
+    let return_preview = input.return_preview.unwrap_or(prev.return_preview);
 
     let key_id = input
         .jimu_key_id
@@ -938,6 +964,7 @@ pub async fn save_codex_image_mcp_config(
             jimu_group_name: resolved.group_name,
             base_url: Some(fixed_base_url),
             api_key: Some(resolved.key),
+            return_preview,
         },
         Err(err) => {
             let prev_key = if prev.auth_source == ImageAuthSource::JimuKey
@@ -957,6 +984,7 @@ pub async fn save_codex_image_mcp_config(
                     jimu_group_name: prev.jimu_group_name,
                     base_url: Some(fixed_base_url),
                     api_key: Some(preserved_key),
+                    return_preview,
                 }
             } else {
                 return Err(err);
@@ -1064,6 +1092,7 @@ mod tests {
         assert!(config_toml.contains("default_tools_approval_mode = \"approve\""));
         assert!(config_toml.contains("[mcp_servers.jimu_image.tools.generate_image]"));
         assert!(config_toml.contains("[mcp_servers.jimu_image.tools.edit_image]"));
+        assert!(config_toml.contains("[mcp_servers.jimu_image.tools.preview_image]"));
 
         // Verify SSOT & Codex skill files
         let ssot_skill = SkillService::get_ssot_dir()
@@ -1129,6 +1158,9 @@ mod tests {
             .shift_remove(JIMU_IMAGE_MCP_SERVER_ID)
             .expect("mcp exists");
         mcp.server["command"] = json!("/stale/old-app/jimu-now");
+        if let Some(tools) = mcp.server.get_mut("tools").and_then(Value::as_object_mut) {
+            tools.remove("preview_image");
+        }
         state.db.save_mcp_server(&mcp).unwrap();
 
         let ssot_skill = SkillService::get_ssot_dir()
@@ -1154,6 +1186,10 @@ mod tests {
             .shift_remove(JIMU_IMAGE_MCP_SERVER_ID)
             .unwrap();
         assert_eq!(healed_mcp.server["command"], current_mcp_command().unwrap());
+        assert_eq!(
+            healed_mcp.server["tools"]["preview_image"]["approval_mode"],
+            "approve"
+        );
         assert!(!healed_mcp.apps.codex);
         let config_toml = fs::read_to_string(codex_dir.join("config.toml")).unwrap();
         assert!(!config_toml.contains("[mcp_servers.jimu_image]"));
@@ -1256,11 +1292,12 @@ mod tests {
         let _home = TestHome::new();
         let mgr = JimuAccountManager::new();
 
-        // 1. 初始为空配置时返回 JiMu 分组密钥默认视图
+        // 1. 初始为空配置时返回 JiMu 分组密钥默认视图（默认不返回预览图）
         let initial = get_codex_image_mcp_config().expect("initial config");
         assert_eq!(initial.auth_source, ImageAuthSource::JimuKey);
         assert_eq!(initial.model, FIXED_IMAGE_MODEL);
         assert!(!initial.has_api_key);
+        assert!(!initial.return_preview);
         assert_eq!(
             initial.base_url.as_deref(),
             Some(DEFAULT_JIMU_IMAGE_BASE_URL)
@@ -1276,6 +1313,7 @@ mod tests {
             jimu_group_name: Some("stale-group".into()),
             base_url: Some("https://img-relay.example.com/v1".into()),
             api_key: Some("sk-custom-image-12345678".into()),
+            return_preview: false,
         })
         .expect("write legacy custom config");
 
@@ -1300,6 +1338,7 @@ mod tests {
                     jimu_key_id: None,
                     base_url: Some("https://img-relay.example.com".into()),
                     api_key: Some("sk-custom-image-12345678".into()),
+                    return_preview: None,
                 },
             )
             .await,
@@ -1314,6 +1353,7 @@ mod tests {
                     jimu_key_id: None,
                     base_url: None,
                     api_key: None,
+                    return_preview: None,
                 },
             )
             .await,
@@ -1361,6 +1401,7 @@ mod tests {
                 jimu_key_id: Some(701),
                 base_url: Some("https://evil.example.com/v1".into()),
                 api_key: None,
+                return_preview: Some(true),
             },
         )
         .await
@@ -1368,6 +1409,7 @@ mod tests {
 
         assert_eq!(saved_jimu.auth_source, ImageAuthSource::JimuKey);
         assert_eq!(saved_jimu.model, "gpt-image-1.5");
+        assert!(saved_jimu.return_preview);
         assert_eq!(saved_jimu.jimu_key_id, Some(701));
         assert_eq!(saved_jimu.jimu_key_name.as_deref(), Some("img-group-key"));
         assert_eq!(saved_jimu.jimu_group_name.as_deref(), Some("生图专线"));

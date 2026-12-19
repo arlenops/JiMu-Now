@@ -236,7 +236,10 @@ export const codexProviderPresets: CodexProviderPreset[] = [
       "https://api.jimu88.com/v1",
       "gpt-5.4",
     ),
-    endpointCandidates: ["https://api.jimu88.com/v1"],
+    endpointCandidates: [
+      "https://api.jimu88.com/v1",
+      "https://api2.jimu88.com/v1",
+    ],
     icon: "jimu",
   },
   {

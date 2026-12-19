@@ -23,6 +23,7 @@ use crate::store::AppState;
 pub const JIMU_API_ORIGIN: &str = "https://api.jimu88.com";
 const JIMU_API_BASE: &str = "https://api.jimu88.com/api/v1";
 pub const JIMU_CODEX_BASE_URL: &str = "https://api.jimu88.com/v1";
+pub const JIMU_CODEX_LARGE_TRAFFIC_BASE_URL: &str = "https://api2.jimu88.com/v1";
 pub const JIMU_PROVIDER_ID: &str = "jimu-api";
 const SESSION_FILE: &str = "jimu-account.json";
 const DEFAULT_CODEX_MODEL: &str = "gpt-5.4";
@@ -905,10 +906,20 @@ impl JimuAccountManager {
         state: &AppState,
         key_id: i64,
         model: Option<String>,
+        base_url: Option<String>,
     ) -> Result<Provider, AppError> {
         let _guard = self.op_lock.lock().await;
         let path = default_session_path();
         let mut session = require_session(&path)?;
+
+        let normalized_override = match base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(raw) => Some(normalize_jimu_codex_base_url(raw)?),
+            None => None,
+        };
 
         let mut target_key = session.cached_keys.iter().find(|k| k.id == key_id).cloned();
         if target_key.as_ref().is_none_or(|k| k.key.trim().is_empty()) {
@@ -947,6 +958,7 @@ impl JimuAccountManager {
                 &full_key,
                 &key_name,
                 model.as_deref(),
+                normalized_override,
                 existing.as_ref(),
             )?;
 
@@ -1728,16 +1740,50 @@ pub(crate) fn pick_preferred_openai_group(groups: &[JimuGroup]) -> Option<&JimuG
         .or_else(|| groups.first())
 }
 
+pub(crate) fn normalize_jimu_codex_base_url(raw: &str) -> Result<&'static str, AppError> {
+    let parsed = url::Url::parse(raw.trim()).map_err(|_| {
+        AppError::InvalidInput(
+            "仅支持 JiMu-API 节点 (https://api.jimu88.com/v1 或 https://api2.jimu88.com/v1)"
+                .to_string(),
+        )
+    })?;
+    if parsed.scheme() != "https" {
+        return Err(AppError::InvalidInput(
+            "仅支持 HTTPS 的 JiMu-API 节点 (api.jimu88.com / api2.jimu88.com)".to_string(),
+        ));
+    }
+    match parsed.host_str().map(|h| h.to_ascii_lowercase()).as_deref() {
+        Some("api.jimu88.com") => Ok(JIMU_CODEX_BASE_URL),
+        Some("api2.jimu88.com") => Ok(JIMU_CODEX_LARGE_TRAFFIC_BASE_URL),
+        _ => Err(AppError::InvalidInput(
+            "仅支持 JiMu-API 节点 (https://api.jimu88.com/v1 或 https://api2.jimu88.com/v1)"
+                .to_string(),
+        )),
+    }
+}
+
 pub(crate) fn build_jimu_codex_provider(
     provider_id: &str,
     api_key: &str,
     key_name: &str,
     model_override: Option<&str>,
+    base_url_override: Option<&str>,
     existing: Option<&Provider>,
 ) -> Result<Provider, AppError> {
     let existing_config = existing
         .and_then(|p| p.settings_config.get("config"))
         .and_then(Value::as_str);
+
+    let resolved_base_url = match base_url_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => normalize_jimu_codex_base_url(raw)?,
+        None => existing_config
+            .and_then(extract_codex_base_url)
+            .and_then(|url| normalize_jimu_codex_base_url(&url).ok())
+            .unwrap_or(JIMU_CODEX_BASE_URL),
+    };
 
     let (existing_model, existing_effort) = existing_config
         .and_then(|cfg| cfg.parse::<toml::Value>().ok())
@@ -1782,7 +1828,7 @@ pub(crate) fn build_jimu_codex_provider(
         .map_err(|source| AppError::JsonSerialize { source })?;
     let effort_toml = serde_json::to_string(&effort)
         .map_err(|source| AppError::JsonSerialize { source })?;
-    let base_url_toml = serde_json::to_string(JIMU_CODEX_BASE_URL)
+    let base_url_toml = serde_json::to_string(resolved_base_url)
         .map_err(|source| AppError::JsonSerialize { source })?;
 
     let config_toml = format!(
@@ -1964,6 +2010,7 @@ mod tests {
             "My Codex Key",
             None,
             None,
+            None,
         )
         .unwrap();
         assert_eq!(provider.id, JIMU_PROVIDER_ID);
@@ -1975,16 +2022,37 @@ mod tests {
             "sk-jimu-new-secret",
             "Rotated Key",
             Some("gpt-5.4-codex"),
+            Some(JIMU_CODEX_LARGE_TRAFFIC_BASE_URL),
             Some(&provider),
         )
         .unwrap();
-        assert!(updated
+        let updated_cfg = updated
+            .settings_config
+            .get("config")
+            .and_then(Value::as_str)
+            .unwrap();
+        assert!(updated_cfg.contains("gpt-5.4-codex"));
+        assert!(updated_cfg.contains(JIMU_CODEX_LARGE_TRAFFIC_BASE_URL));
+        assert!(crate::services::provider::validate_jimu_codex_provider(&updated).is_ok());
+
+        // 切换至大图专线后，后续更换密钥且未显式传入 base_url_override 时仍保留 api2 节点
+        let rotated_same_node = build_jimu_codex_provider(
+            JIMU_PROVIDER_ID,
+            "sk-jimu-third-secret",
+            "Third Key",
+            None,
+            None,
+            Some(&updated),
+        )
+        .unwrap();
+        assert!(rotated_same_node
             .settings_config
             .get("config")
             .and_then(Value::as_str)
             .unwrap()
-            .contains("gpt-5.4-codex"));
-        assert!(crate::services::provider::validate_jimu_codex_provider(&updated).is_ok());
+            .contains(JIMU_CODEX_LARGE_TRAFFIC_BASE_URL));
+        assert!(normalize_jimu_codex_base_url("https://evil.jimu88.com/v1").is_err());
+        assert!(normalize_jimu_codex_base_url("http://api2.jimu88.com/v1").is_err());
     }
 
     #[test]
@@ -1993,6 +2061,7 @@ mod tests {
             JIMU_PROVIDER_ID,
             "sk-jimu-initial-secret",
             "Initial Key",
+            None,
             None,
             None,
         )
@@ -2031,6 +2100,7 @@ mod tests {
             JIMU_PROVIDER_ID,
             "sk-jimu-rotated-secret",
             "Rotated Key",
+            None,
             None,
             Some(&provider),
         )

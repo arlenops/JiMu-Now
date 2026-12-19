@@ -12,7 +12,12 @@ export { openclawApi } from "./openclaw";
 export { sessionsApi } from "./sessions";
 export * as authApi from "./auth";
 export * as copilotApi from "./copilot";
-export { jimuAccountApi } from "./jimuAccount";
+export {
+  jimuAccountApi,
+  JIMU_PRIMARY_CODEX_BASE_URL,
+  JIMU_LARGE_TRAFFIC_CODEX_BASE_URL,
+  isAllowedJimuBaseUrl,
+} from "./jimuAccount";
 export { codexDesktopApi } from "./codexDesktop";
 export type {
   CodexDesktopStatus,

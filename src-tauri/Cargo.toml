@@ -1,6 +1,6 @@
 [package]
 name = "jimu-now"
-version = "1.0.10"
+version = "1.0.11"
 description = "JiMu_Now - Codex Provider Assistant"
 authors = ["JiMu_Now"]
 license = "MIT"
@@ -85,6 +85,7 @@ auto-launch = "0.5"
 base64 = "0.22"
 # 校验自定义供应商图标；tauri 经 image 已依赖同一版本，不增加编译量
 png = "0.18"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 rusqlite = { version = "0.31", features = ["bundled", "backup", "hooks"] }
 indexmap = { version = "2", features = ["serde"] }
 rust_decimal = "1.33"

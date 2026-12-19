@@ -229,7 +229,7 @@ describe("CodexDualWorkbench", () => {
       await within(heroSection).findByText("一切就绪，可以开始了"),
     ).toBeInTheDocument();
     expect(
-      within(heroSection).getByText("正在使用 JiMu-API 中转站 · gpt-5.4"),
+      within(heroSection).getByText("正在使用 JiMu-API 极速线路 · gpt-5.4"),
     ).toBeInTheDocument();
     expect(
       within(heroSection).getByRole("button", { name: "一键启动 Codex" }),
@@ -426,7 +426,9 @@ describe("CodexDualWorkbench", () => {
     );
 
     await waitFor(() =>
-      expect(upsertPayloads).toEqual([{ keyId: 102, model: null }]),
+      expect(upsertPayloads).toEqual([
+        { keyId: 102, model: null, baseUrl: null },
+      ]),
     );
   });
 
@@ -1083,6 +1085,7 @@ describe("CodexDualWorkbench", () => {
             authSource: string;
             model?: string | null;
             jimuKeyId?: number | null;
+            returnPreview?: boolean;
           };
         };
         savedPayloads.push(input);
@@ -1097,6 +1100,7 @@ describe("CodexDualWorkbench", () => {
           baseUrl: "https://api.jimu88.com/v1",
           apiKeyMasked: "sk-img...9999",
           hasApiKey: true,
+          returnPreview: Boolean(input.returnPreview),
           configPath: "/tmp/.jimu-now/codex-image-mcp.json",
         });
       }),
@@ -1137,6 +1141,12 @@ describe("CodexDualWorkbench", () => {
     await user.click(
       await within(dialog).findByRole("button", { name: "flux-pro-image" }),
     );
+    const previewSwitch = within(dialog).getByRole("switch", {
+      name: "生图后默认附带轻量预览图",
+    });
+    expect(previewSwitch).not.toBeChecked();
+    await user.click(previewSwitch);
+    expect(previewSwitch).toBeChecked();
     await user.click(within(dialog).getByRole("button", { name: "保存配置" }));
 
     await waitFor(() => expect(savedPayloads).toHaveLength(1));
@@ -1144,6 +1154,7 @@ describe("CodexDualWorkbench", () => {
       authSource: "jimu_key",
       model: "flux-pro-image",
       jimuKeyId: 202,
+      returnPreview: true,
     });
     expect(savedPayloads[0]).not.toHaveProperty("baseUrl");
 
@@ -1773,5 +1784,94 @@ describe("CodexDualWorkbench", () => {
     expect(
       await within(dialog).findByRole("button", { name: "支付宝立即充值" }),
     ).toBeInTheDocument();
+  });
+
+  it("renders two-column JiMu relay node cards, switches to api2.jimu88.com keeping key & balance, and shows 413/429 hint", async () => {
+    const user = userEvent.setup();
+    vi.mocked(toast.success).mockClear();
+    const upsertPayloads: Array<{
+      keyId: number;
+      model?: string | null;
+      baseUrl?: string | null;
+    }> = [];
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/jimu_account_status`, () =>
+        HttpResponse.json({
+          loggedIn: true,
+          user: {
+            id: 1,
+            email: "arlenops@outlook.com",
+            username: "arlenops",
+            balance: 6682.03,
+          },
+          keys: [
+            {
+              id: 101,
+              name: "codex-pro",
+              keyMasked: "sk-883...71a9",
+              status: "active",
+              groupId: 3,
+              groupName: "Codex Dedicated",
+              platform: "openai",
+              rateMultiplier: 0.88,
+            },
+          ],
+          groups: [],
+          selectedKeyId: 101,
+          appliedKeyId: 101,
+          appliedKeyMasked: "sk-883...71a9",
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/jimu_account_upsert_provider`, async ({ request }) => {
+        const body = (await request.json()) as {
+          keyId: number;
+          model?: string | null;
+          baseUrl?: string | null;
+        };
+        upsertPayloads.push(body);
+        return HttpResponse.json({
+          ...makeJimuProvider(),
+          settingsConfig: {
+            auth: { OPENAI_API_KEY: "sk-88371a9" },
+            config: `model_provider = "custom"\nmodel = "gpt-5.4"\n[model_providers.custom]\nname = "JiMu-API"\nbase_url = "${body.baseUrl ?? "https://api.jimu88.com/v1"}"\nwire_api = "responses"\nrequires_openai_auth = true`,
+          },
+        });
+      }),
+    );
+
+    renderWorkbench();
+
+    const setupSection = screen.getByRole("region", { name: "使用设置" });
+    await within(setupSection).findByText("$6,682.03");
+
+    const nodeGroup = within(setupSection).getByRole("radiogroup", {
+      name: "JiMu 中转线路节点",
+    });
+    const fastRadio = within(nodeGroup).getByRole("radio", {
+      name: /常规极速线路/,
+    });
+    const largeRadio = within(nodeGroup).getByRole("radio", {
+      name: /大图 \/ 批量专线/,
+    });
+    expect(fastRadio).toBeChecked();
+    expect(largeRadio).not.toBeChecked();
+    expect(
+      within(setupSection).getByText(/遇到 413.*429.*大图 \/ 批量专线/),
+    ).toBeInTheDocument();
+
+    await user.click(largeRadio);
+
+    await waitFor(() =>
+      expect(upsertPayloads).toEqual([
+        {
+          keyId: 101,
+          model: null,
+          baseUrl: "https://api2.jimu88.com/v1",
+        },
+      ]),
+    );
+    expect(largeRadio).toBeChecked();
+    expect(within(setupSection).getByText("$6,682.03")).toBeInTheDocument();
   });
 });

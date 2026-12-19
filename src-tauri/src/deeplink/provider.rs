@@ -17,7 +17,7 @@ use crate::AppType;
 use serde_json::json;
 use std::str::FromStr;
 
-/// JiMu_Now 深链导入校验：仅允许 Codex 且端点仅允许 `api.jimu88.com`。
+/// JiMu_Now 深链导入校验：仅允许 Codex 且端点仅允许 `api.jimu88.com` / `api2.jimu88.com`。
 pub(crate) fn validate_jimu_deeplink_provider(
     app_str: &str,
     endpoints: &[String],
@@ -36,8 +36,8 @@ pub(crate) fn validate_jimu_deeplink_provider(
     {
         return Err(AppError::localized(
             "provider.codex.jimu_only",
-            "JiMu_Now 仅支持 OpenAI 官方和 JiMu-API (api.jimu88.com) 节点",
-            "JiMu_Now only supports OpenAI Official and JiMu-API (api.jimu88.com)",
+            "JiMu_Now 仅支持 OpenAI 官方和 JiMu-API (api.jimu88.com / api2.jimu88.com) 节点",
+            "JiMu_Now only supports OpenAI Official and JiMu-API (api.jimu88.com / api2.jimu88.com)",
         ));
     }
     Ok(())

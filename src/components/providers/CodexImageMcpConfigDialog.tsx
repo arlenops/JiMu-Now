@@ -38,6 +38,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 
 const COMMON_IMAGE_MODELS = [
   "gpt-image-1",
@@ -104,6 +105,7 @@ export function CodexImageMcpConfigDialog({
 
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [modelSearch, setModelSearch] = useState("");
+  const [returnPreview, setReturnPreview] = useState(false);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -112,6 +114,7 @@ export function CodexImageMcpConfigDialog({
     const cfg = initialConfig;
     setModel(cfg?.model || cfg?.defaultModel || "chatgpt-image");
     setSelectedKeyId(cfg?.jimuKeyId ?? null);
+    setReturnPreview(Boolean(cfg?.returnPreview));
     setFetchedModels([]);
     setModelSearch("");
   }, [open, initialConfig]);
@@ -220,6 +223,7 @@ export function CodexImageMcpConfigDialog({
         authSource: "jimu_key",
         model: model.trim() || null,
         jimuKeyId: selectedKeyId,
+        returnPreview,
       });
       queryClient.setQueryData(CODEX_IMAGE_MCP_CONFIG_QUERY_KEY, saved);
       toast.success(`生图配置已保存（模型: ${saved.model}），无需重启 Codex`, {
@@ -466,6 +470,27 @@ export function CodexImageMcpConfigDialog({
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* 3. 上下文流量优化 */}
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-subtle px-4 py-3.5">
+              <div className="min-w-0 space-y-0.5">
+                <Label
+                  htmlFor="image-mcp-return-preview"
+                  className="text-[13px] font-semibold text-fg-1"
+                >
+                  生图后默认附带轻量预览图（≤150KB）
+                </Label>
+                <p className="m-0 text-[12px] leading-[1.5] text-fg-3">
+                  磁盘落盘始终保持无损高清原图。关闭时仅返回路径、尺寸与大小（最省流量，推荐批量修图）；开启时附带长边 ≤1024px 的 JPEG 缩略图供 Codex 验收。
+                </p>
+              </div>
+              <Switch
+                id="image-mcp-return-preview"
+                checked={returnPreview}
+                onCheckedChange={setReturnPreview}
+                aria-label="生图后默认附带轻量预览图"
+              />
             </div>
           </div>
         </div>

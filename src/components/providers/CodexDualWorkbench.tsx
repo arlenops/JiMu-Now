@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Cpu,
   Download,
+  Images,
   KeyRound,
   Loader2,
   LogOut,
@@ -14,6 +15,7 @@ import {
   RotateCw,
   SlidersHorizontal,
   Terminal,
+  Zap,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
@@ -22,6 +24,8 @@ import type { AppMode } from "@/types/proxy";
 import type { UsageRangeSelection } from "@/types/usage";
 import {
   jimuAccountApi,
+  JIMU_LARGE_TRAFFIC_CODEX_BASE_URL,
+  JIMU_PRIMARY_CODEX_BASE_URL,
   providersApi,
   type AppId,
   type JimuAccountStatus,
@@ -94,13 +98,27 @@ function isJimuEndpoint(url?: string): boolean {
   if (!url) return false;
   try {
     const parsed = new URL(url.trim());
+    const host = parsed.hostname.toLowerCase();
     return (
       (parsed.protocol === "https:" || parsed.protocol === "http:") &&
-      parsed.host.toLowerCase() === "api.jimu88.com"
+      (host === "api.jimu88.com" || host === "api2.jimu88.com")
     );
   } catch {
     return false;
   }
+}
+
+function normalizeJimuNodeBaseUrl(url?: string): string {
+  if (!url) return JIMU_PRIMARY_CODEX_BASE_URL;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.hostname.toLowerCase() === "api2.jimu88.com") {
+      return JIMU_LARGE_TRAFFIC_CODEX_BASE_URL;
+    }
+  } catch {
+    // fallback to primary
+  }
+  return JIMU_PRIMARY_CODEX_BASE_URL;
 }
 
 function sortGroupsForCreate(groups: JimuGroup[]): JimuGroup[] {
@@ -274,7 +292,22 @@ export function CodexDualWorkbench({
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [isCreatingKey, setIsCreatingKey] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
+  const [isSwitchingNode, setIsSwitchingNode] = useState(false);
   const [selectedKeyId, setSelectedKeyId] = useState<number | null>(null);
+  const activeJimuBaseUrl = useMemo(
+    () =>
+      normalizeJimuNodeBaseUrl(
+        jimuProvider
+          ? extractProviderBaseUrl(jimuProvider.settingsConfig)
+          : undefined,
+      ),
+    [jimuProvider],
+  );
+  const [preferredJimuBaseUrl, setPreferredJimuBaseUrl] =
+    useState<string>(activeJimuBaseUrl);
+  useEffect(() => {
+    setPreferredJimuBaseUrl(activeJimuBaseUrl);
+  }, [activeJimuBaseUrl]);
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
   const [keyPopoverOpen, setKeyPopoverOpen] = useState(false);
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
@@ -346,14 +379,24 @@ export function CodexDualWorkbench({
     ]);
   };
 
-  const applyKeyAndActivate = async (keyId: number) => {
-    const saved = await jimuAccountApi.upsertProvider(keyId);
+  const applyKeyAndActivate = async (
+    keyId: number,
+    baseUrlOverride?: string,
+    successToast?: string,
+  ) => {
+    const saved = await jimuAccountApi.upsertProvider(
+      keyId,
+      undefined,
+      baseUrlOverride,
+    );
     await invalidateJimuAndProviders();
     if (activeDirectId !== saved.id) {
       await Promise.resolve(onSwitch(saved));
     } else {
       await providersApi.updateTrayMenu().catch(() => {});
-      toast.success("已将所选 JiMu 密钥应用到 Codex", { closeButton: true });
+      toast.success(successToast ?? "已将所选 JiMu 密钥应用到 Codex", {
+        closeButton: true,
+      });
     }
     if (running) {
       setEnhancementsDirty(true);
@@ -415,7 +458,7 @@ export function CodexDualWorkbench({
       );
       setSelectedKeyId(created.id);
       if (andApply) {
-        await applyKeyAndActivate(created.id);
+        await applyKeyAndActivate(created.id, preferredJimuBaseUrl);
       } else {
         await queryClient.invalidateQueries({
           queryKey: ["jimu-account-status"],
@@ -435,14 +478,46 @@ export function CodexDualWorkbench({
     }
   };
 
-  const handleApplyKeyById = async (keyId: number) => {
+  const handleApplyKeyById = async (
+    keyId: number,
+    baseUrlOverride?: string,
+    successToast?: string,
+  ) => {
     setIsApplying(true);
     try {
-      await applyKeyAndActivate(keyId);
+      await applyKeyAndActivate(keyId, baseUrlOverride, successToast);
     } catch (err) {
       toast.error(extractErrorMessage(err) || "应用 JiMu 密钥失败");
     } finally {
       setIsApplying(false);
+    }
+  };
+
+  const handleSelectJimuNode = async (targetBaseUrl: string) => {
+    if (targetBaseUrl === preferredJimuBaseUrl && isJimuActive) {
+      return;
+    }
+    const prevBaseUrl = preferredJimuBaseUrl;
+    setPreferredJimuBaseUrl(targetBaseUrl);
+    if (effectiveKeyId == null) {
+      return;
+    }
+    setIsSwitchingNode(true);
+    try {
+      const label =
+        targetBaseUrl === JIMU_LARGE_TRAFFIC_CODEX_BASE_URL
+          ? "大图 / 批量专线（api2.jimu88.com）"
+          : "常规极速线路（api.jimu88.com）";
+      await applyKeyAndActivate(
+        effectiveKeyId,
+        targetBaseUrl,
+        `已切换至「${label}」`,
+      );
+    } catch (err) {
+      setPreferredJimuBaseUrl(prevBaseUrl);
+      toast.error(extractErrorMessage(err) || "切换 JiMu 节点失败");
+    } finally {
+      setIsSwitchingNode(false);
     }
   };
 
@@ -540,11 +615,13 @@ export function CodexDualWorkbench({
     : running
       ? "Codex 正在运行"
       : "一切就绪，可以开始了";
+  const isLargeTrafficNode =
+    preferredJimuBaseUrl === JIMU_LARGE_TRAFFIC_CODEX_BASE_URL;
   const heroSub = notInstalled
     ? "Codex 运行在 ChatGPT 桌面版里，装好就能一键启动"
     : selectedLine === "openai"
       ? "正在使用 OpenAI 官方线路"
-      : `正在使用 JiMu-API 中转站${activeModelDisplay ? ` · ${activeModelDisplay}` : ""}`;
+      : `正在使用 JiMu-API ${isLargeTrafficNode ? "大图专线" : "极速线路"}${activeModelDisplay ? ` · ${activeModelDisplay}` : ""}`;
 
   const steps =
     selectedLine === "openai"
@@ -823,6 +900,78 @@ export function CodexDualWorkbench({
         {selectedLine === "jimu" ? (
           isLoggedIn && jimuStatus?.user ? (
             <>
+              <div className="space-y-1.5">
+                <div
+                  role="radiogroup"
+                  aria-label="JiMu 中转线路节点"
+                  className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+                >
+                  {(
+                    [
+                      {
+                        url: JIMU_PRIMARY_CODEX_BASE_URL,
+                        title: "常规极速线路",
+                        host: "api.jimu88.com",
+                        desc: "低延迟直连，适合日常编程与普通对话（单次 ≤ 25MB）",
+                        Icon: Zap,
+                      },
+                      {
+                        url: JIMU_LARGE_TRAFFIC_CODEX_BASE_URL,
+                        title: "大图 / 批量专线",
+                        host: "api2.jimu88.com",
+                        desc: "Cloudflare 不限流，单次支持 100MB，适合批量修图与多图长对话（首字 < 100s）",
+                        Icon: Images,
+                      },
+                    ] as const
+                  ).map(({ url, title, host, desc, Icon }) => {
+                    const active = preferredJimuBaseUrl === url;
+                    return (
+                      <button
+                        key={url}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={isSwitchingNode || isApplying || isCreatingKey}
+                        onClick={() => void handleSelectJimuNode(url)}
+                        className={cn(
+                          "flex items-start gap-2.5 rounded-[11px] border px-3 py-2.5 text-left transition-colors disabled:opacity-60",
+                          active
+                            ? "border-[#10B981]/60 bg-[#ECFDF5]/60 dark:border-emerald-700/80 dark:bg-emerald-950/35"
+                            : "border-border bg-subtle/40 hover:bg-subtle",
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]",
+                            active
+                              ? "bg-[#10B981] text-white"
+                              : "border border-border/60 bg-surface text-fg-2",
+                          )}
+                        >
+                          <Icon className="h-[15px] w-[15px]" strokeWidth={2.2} />
+                        </span>
+                        <span className="min-w-0 flex-1 leading-[1.35]">
+                          <span className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[13px] font-semibold text-fg-1">
+                              {title}
+                            </span>
+                            <span className="shrink-0 font-mono text-[10.5px] text-fg-3">
+                              {host}
+                            </span>
+                          </span>
+                          <span className="mt-0.5 block text-[11.5px] leading-[1.4] text-fg-3">
+                            {desc}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="m-0 px-0.5 text-[11.5px] leading-[1.45] text-fg-3">
+                  遇到 413（请求体超 25MB）或 429（高流量分流提醒）时，直接切换至「大图 / 批量专线」即可。
+                </p>
+              </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {/* 左侧：API 密钥选择器 */}
                 <Popover open={keyPopoverOpen} onOpenChange={setKeyPopoverOpen}>

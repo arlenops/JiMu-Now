@@ -1,6 +1,23 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Provider } from "@/types";
 
+export const JIMU_PRIMARY_CODEX_BASE_URL = "https://api.jimu88.com/v1";
+export const JIMU_LARGE_TRAFFIC_CODEX_BASE_URL = "https://api2.jimu88.com/v1";
+
+export function isAllowedJimuBaseUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    return (
+      parsed.protocol === "https:" &&
+      (host === "api.jimu88.com" || host === "api2.jimu88.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
 export interface JimuUser {
   id: number;
   email: string;
@@ -183,10 +200,15 @@ export const jimuAccountApi = {
     });
   },
 
-  async upsertProvider(keyId: number, model?: string): Promise<Provider> {
+  async upsertProvider(
+    keyId: number,
+    model?: string,
+    baseUrl?: string,
+  ): Promise<Provider> {
     return await invoke<Provider>("jimu_account_upsert_provider", {
       keyId,
       model: model ?? null,
+      baseUrl: baseUrl ?? null,
     });
   },
 
