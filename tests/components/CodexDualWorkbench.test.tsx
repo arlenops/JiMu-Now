@@ -229,7 +229,7 @@ describe("CodexDualWorkbench", () => {
       await within(heroSection).findByText("一切就绪，可以开始了"),
     ).toBeInTheDocument();
     expect(
-      within(heroSection).getByText("正在使用 JiMu-API 极速线路 · gpt-5.4"),
+      within(heroSection).getByText("已连接 JiMu-API · gpt-5.4"),
     ).toBeInTheDocument();
     expect(
       within(heroSection).getByRole("button", { name: "一键启动 Codex" }),
@@ -239,21 +239,28 @@ describe("CodexDualWorkbench", () => {
       name: "准备情况",
     });
     expect(
-      await within(readiness).findByText("已登录 JiMu-API"),
+      await within(readiness).findByText("账号已登录"),
     ).toBeInTheDocument();
-    expect(within(readiness).getByText("已安装 ChatGPT")).toBeInTheDocument();
-    expect(within(readiness).getByText("密钥已生效")).toBeInTheDocument();
+    expect(within(readiness).getByText("客户端已安装")).toBeInTheDocument();
+    expect(within(readiness).getByText("密钥已就绪")).toBeInTheDocument();
 
-    // 使用设置区：线路分段、余额与今日消耗、左右选择器
+    // 使用设置区：单主路径 JiMu-API 头部、已移除顶栏 tab 与 api2 节点卡片
     const setupSection = screen.getByRole("region", { name: "使用设置" });
-    const jimuTab = within(setupSection).getByRole("tab", {
-      name: "JiMu-API 中转站",
-    });
-    const openaiTab = within(setupSection).getByRole("tab", {
-      name: "OpenAI 官方",
-    });
-    expect(jimuTab).toHaveAttribute("aria-selected", "true");
-    expect(openaiTab).toHaveAttribute("aria-selected", "false");
+    expect(
+      within(setupSection).queryByRole("tab", { name: "OpenAI 官方" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(setupSection).queryByRole("radiogroup", {
+        name: "JiMu 中转线路节点",
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(setupSection).queryByText(/api2\.jimu88\.com/),
+    ).not.toBeInTheDocument();
+    expect(within(setupSection).getByText("JiMu-API")).toBeInTheDocument();
+    expect(
+      within(setupSection).getByText("arlenops@outlook.com"),
+    ).toBeInTheDocument();
 
     expect(
       within(setupSection).getByText("余额 · 今日 $32.81"),
@@ -280,7 +287,9 @@ describe("CodexDualWorkbench", () => {
     await user.click(
       within(setupSection).getByRole("button", { name: "账号与更多" }),
     );
-    expect(await screen.findByText("arlenops@outlook.com")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("menuitem", { name: "切换到 OpenAI 官方账号" }),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("menuitem", { name: "退出登录" }),
     ).toBeInTheDocument();
@@ -293,20 +302,36 @@ describe("CodexDualWorkbench", () => {
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-    // 切换到 OpenAI 官方分段
-    await user.click(openaiTab);
-    expect(openaiTab).toHaveAttribute("aria-selected", "true");
+    // 通过右上角「账号与更多」菜单切换到 OpenAI 官方账号，并验证「切回 JiMu-API」
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    await user.click(
+      within(setupSection).getByRole("button", { name: "账号与更多" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "切换到 OpenAI 官方账号" }),
+    );
     expect(onSwitch).toHaveBeenCalledWith(
       expect.objectContaining({ id: CODEX_OFFICIAL_PROVIDER_ID }),
     );
     expect(
+      within(setupSection).getByText("OpenAI 官方账号"),
+    ).toBeInTheDocument();
+    expect(
+      within(setupSection).getByText("Plus / Pro 官方直连，无需 API 密钥"),
+    ).toBeInTheDocument();
+    expect(
       within(setupSection).getByText("使用 ChatGPT 账号"),
     ).toBeInTheDocument();
     expect(
-      within(setupSection).getByText("Plus / Pro 官方直连，不需要密钥"),
-    ).toBeInTheDocument();
-    expect(
       within(setupSection).getByRole("button", { name: "登录账号" }),
+    ).toBeInTheDocument();
+
+    const backToJimuBtn = within(setupSection).getByRole("button", {
+      name: "切回 JiMu-API",
+    });
+    await user.click(backToJimuBtn);
+    expect(
+      await within(setupSection).findByText("JiMu-API"),
     ).toBeInTheDocument();
   });
 
@@ -341,6 +366,14 @@ describe("CodexDualWorkbench", () => {
     await user.click(
       within(setupSection).getByRole("button", { name: "选择模型" }),
     );
+    const recommendedOption = await screen.findByRole("option", {
+      name: /gpt-5\.4/,
+    });
+    expect(within(recommendedOption).getByText("推荐")).toBeInTheDocument();
+    expect(
+      within(recommendedOption).getByText("272K 上下文"),
+    ).toBeInTheDocument();
+    expect(within(recommendedOption).getByText("深度思考")).toBeInTheDocument();
     await user.click(
       await screen.findByRole("option", { name: /gpt-5\.3-codex/ }),
     );
@@ -426,9 +459,7 @@ describe("CodexDualWorkbench", () => {
     );
 
     await waitFor(() =>
-      expect(upsertPayloads).toEqual([
-        { keyId: 102, model: null, baseUrl: null },
-      ]),
+      expect(upsertPayloads).toEqual([{ keyId: 102, model: null }]),
     );
   });
 
@@ -846,7 +877,7 @@ describe("CodexDualWorkbench", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows not-installed Hero state, 下载 ChatGPT action, and re-detects via 我已安装 when Codex is not installed", async () => {
+  it("shows not-installed Hero state, 下载客户端 action, and re-detects via 我已安装 when Codex is not installed", async () => {
     const user = userEvent.setup();
     let installed = false;
 
@@ -868,15 +899,15 @@ describe("CodexDualWorkbench", () => {
 
     const heroSection = screen.getByRole("region", { name: "Codex 状态" });
     expect(
-      await within(heroSection).findByText("先装好 ChatGPT"),
+      await within(heroSection).findByText("先安装 Codex 客户端"),
     ).toBeInTheDocument();
     expect(
-      within(heroSection).getByRole("button", { name: "下载 ChatGPT" }),
+      within(heroSection).getByRole("button", { name: "下载客户端" }),
     ).toBeInTheDocument();
     expect(
       within(heroSection).queryByRole("button", { name: "一键启动 Codex" }),
     ).not.toBeInTheDocument();
-    expect(within(heroSection).getByText("安装 ChatGPT")).toBeInTheDocument();
+    expect(within(heroSection).getByText("安装客户端")).toBeInTheDocument();
 
     const redetectBtn = within(heroSection).getByRole("button", {
       name: "我已安装",
@@ -888,7 +919,7 @@ describe("CodexDualWorkbench", () => {
     expect(
       await within(heroSection).findByText("一切就绪，可以开始了"),
     ).toBeInTheDocument();
-    expect(within(heroSection).getByText("已安装 ChatGPT")).toBeInTheDocument();
+    expect(within(heroSection).getByText("客户端已安装")).toBeInTheDocument();
     expect(
       within(heroSection).getByRole("button", { name: "一键启动 Codex" }),
     ).toBeInTheDocument();
@@ -939,7 +970,7 @@ describe("CodexDualWorkbench", () => {
       renderWorkbench();
 
       const downloadBtn = await screen.findByRole("button", {
-        name: "下载 ChatGPT",
+        name: "下载客户端",
       });
       await user.click(downloadBtn);
 
@@ -1466,7 +1497,8 @@ describe("CodexDualWorkbench", () => {
     await user.click(
       within(setupSection).getByRole("button", { name: "账号与更多" }),
     );
-    expect(await screen.findByText("123456@qq.com")).toBeInTheDocument();
+    const accountMenu = await screen.findByRole("menu");
+    expect(within(accountMenu).getByText("123456@qq.com")).toBeInTheDocument();
   });
 
   it("falls back to opening website register page when site enables captcha", async () => {
@@ -1786,14 +1818,62 @@ describe("CodexDualWorkbench", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders two-column JiMu relay node cards, switches to api2.jimu88.com keeping key & balance, and shows 413/429 hint", async () => {
+  it("guides logged-out users to login from Hero CTA and still allows switching to OpenAI Official via menu", async () => {
     const user = userEvent.setup();
-    vi.mocked(toast.success).mockClear();
-    const upsertPayloads: Array<{
-      keyId: number;
-      model?: string | null;
-      baseUrl?: string | null;
-    }> = [];
+    const onSwitch = vi.fn();
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/jimu_account_status`, () =>
+        HttpResponse.json({
+          loggedIn: false,
+          user: null,
+          keys: [],
+          groups: [],
+          selectedKeyId: null,
+          appliedKeyId: null,
+          appliedKeyMasked: null,
+        }),
+      ),
+    );
+
+    renderWorkbench(undefined, { onSwitch });
+
+    const heroSection = screen.getByRole("region", { name: "Codex 状态" });
+    expect(
+      await within(heroSection).findByText("先登录 JiMu 账号"),
+    ).toBeInTheDocument();
+    await user.click(
+      within(heroSection).getByRole("button", { name: "登录 / 注册账号" }),
+    );
+    expect(document.querySelector("#jimu-login-email")).toHaveFocus();
+
+    const setupSection = screen.getByRole("region", { name: "使用设置" });
+    await user.click(
+      within(setupSection).getByRole("button", { name: "账号与更多" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "切换到 OpenAI 官方账号" }),
+    );
+    expect(onSwitch).toHaveBeenCalledWith(
+      expect.objectContaining({ id: CODEX_OFFICIAL_PROVIDER_ID }),
+    );
+    expect(
+      within(setupSection).getByText("OpenAI 官方账号"),
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(setupSection).getByRole("button", { name: "切回 JiMu-API" }),
+    );
+    expect(
+      await within(setupSection).findByRole("button", {
+        name: "登录 JiMu 账号并自动拉取密钥",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("guides logged-in users without an applied key to pick a key manually without auto-selecting or auto-applying", async () => {
+    const user = userEvent.setup();
+    const upsertPayloads: Array<{ keyId: number; model?: string | null }> = [];
 
     server.use(
       http.post(`${TAURI_ENDPOINT}/jimu_account_status`, () =>
@@ -1816,62 +1896,138 @@ describe("CodexDualWorkbench", () => {
               platform: "openai",
               rateMultiplier: 0.88,
             },
+            {
+              id: 102,
+              name: "backup-key",
+              keyMasked: "sk-999...1234",
+              status: "active",
+              groupId: 3,
+              groupName: "Codex Dedicated",
+              platform: "openai",
+              rateMultiplier: 1.0,
+            },
           ],
           groups: [],
-          selectedKeyId: 101,
-          appliedKeyId: 101,
-          appliedKeyMasked: "sk-883...71a9",
+          selectedKeyId: null,
+          appliedKeyId: null,
+          appliedKeyMasked: null,
         }),
       ),
-      http.post(`${TAURI_ENDPOINT}/jimu_account_upsert_provider`, async ({ request }) => {
-        const body = (await request.json()) as {
-          keyId: number;
-          model?: string | null;
-          baseUrl?: string | null;
-        };
-        upsertPayloads.push(body);
-        return HttpResponse.json({
-          ...makeJimuProvider(),
-          settingsConfig: {
-            auth: { OPENAI_API_KEY: "sk-88371a9" },
-            config: `model_provider = "custom"\nmodel = "gpt-5.4"\n[model_providers.custom]\nname = "JiMu-API"\nbase_url = "${body.baseUrl ?? "https://api.jimu88.com/v1"}"\nwire_api = "responses"\nrequires_openai_auth = true`,
-          },
-        });
-      }),
+      http.post(
+        `${TAURI_ENDPOINT}/jimu_account_upsert_provider`,
+        async ({ request }) => {
+          const body = (await request.json()) as {
+            keyId: number;
+            model?: string | null;
+          };
+          upsertPayloads.push(body);
+          return HttpResponse.json(makeJimuProvider());
+        },
+      ),
     );
 
     renderWorkbench();
 
-    const setupSection = screen.getByRole("region", { name: "使用设置" });
-    await within(setupSection).findByText("$6,682.03");
-
-    const nodeGroup = within(setupSection).getByRole("radiogroup", {
-      name: "JiMu 中转线路节点",
-    });
-    const fastRadio = within(nodeGroup).getByRole("radio", {
-      name: /常规极速线路/,
-    });
-    const largeRadio = within(nodeGroup).getByRole("radio", {
-      name: /大图 \/ 批量专线/,
-    });
-    expect(fastRadio).toBeChecked();
-    expect(largeRadio).not.toBeChecked();
+    const heroSection = screen.getByRole("region", { name: "Codex 状态" });
     expect(
-      within(setupSection).getByText(/遇到 413.*429.*大图 \/ 批量专线/),
+      await within(heroSection).findByText("选择要使用的 API 密钥"),
+    ).toBeInTheDocument();
+    expect(upsertPayloads).toHaveLength(0);
+
+    const setupSection = screen.getByRole("region", { name: "使用设置" });
+    expect(
+      within(setupSection).getByText("密钥 · 2 个可用（待应用）"),
     ).toBeInTheDocument();
 
-    await user.click(largeRadio);
-
-    await waitFor(() =>
-      expect(upsertPayloads).toEqual([
-        {
-          keyId: 101,
-          model: null,
-          baseUrl: "https://api2.jimu88.com/v1",
-        },
-      ]),
+    await user.click(
+      within(heroSection).getByRole("button", { name: "去选择 API 密钥" }),
     );
-    expect(largeRadio).toBeChecked();
-    expect(within(setupSection).getByText("$6,682.03")).toBeInTheDocument();
+    const firstOpt = await screen.findByRole("option", { name: /codex-pro/ });
+    const secondOpt = await screen.findByRole("option", { name: /backup-key/ });
+    expect(firstOpt).toHaveAttribute("aria-selected", "false");
+    expect(secondOpt).toHaveAttribute("aria-selected", "false");
+
+    await user.click(secondOpt);
+    await waitFor(() =>
+      expect(upsertPayloads).toEqual([{ keyId: 102, model: null }]),
+    );
+  });
+
+  it("guides logged-in users with no keys to open 新建 API 密钥 dialog without auto-creating", async () => {
+    const user = userEvent.setup();
+    const createPayloads: unknown[] = [];
+
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/jimu_account_status`, () =>
+        HttpResponse.json({
+          loggedIn: true,
+          user: {
+            id: 1,
+            email: "arlenops@outlook.com",
+            username: "arlenops",
+            balance: 12.5,
+          },
+          keys: [],
+          groups: [
+            {
+              id: 3,
+              name: "Codex Dedicated",
+              platform: "openai",
+              rateMultiplier: 0.88,
+            },
+          ],
+          selectedKeyId: null,
+          appliedKeyId: null,
+          appliedKeyMasked: null,
+        }),
+      ),
+      http.post(
+        `${TAURI_ENDPOINT}/jimu_account_create_key`,
+        async ({ request }) => {
+          createPayloads.push(await request.json());
+          return HttpResponse.json({});
+        },
+      ),
+    );
+
+    renderWorkbench();
+
+    const heroSection = screen.getByRole("region", { name: "Codex 状态" });
+    expect(
+      await within(heroSection).findByText("新建一个 API 密钥"),
+    ).toBeInTheDocument();
+    expect(createPayloads).toHaveLength(0);
+
+    await user.click(
+      within(heroSection).getByRole("button", { name: "新建 API 密钥" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("新建 API 密钥")).toBeInTheDocument();
+    expect(createPayloads).toHaveLength(0);
+  });
+
+  it("prompts user to pick an image-group key when AI 生图 is enabled without key config", async () => {
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_codex_image_enhancement_status`, () =>
+        HttpResponse.json({
+          enabled: true,
+          mcpEnabled: true,
+          mcpRegistered: true,
+          skillEnabled: true,
+          skillInstalled: true,
+          serverId: "jimu_image",
+          skillDirectory: "jimu-image-gen",
+        }),
+      ),
+    );
+
+    renderWorkbench();
+
+    const togglesSection = await screen.findByRole("region", {
+      name: "常用功能",
+    });
+    expect(
+      await within(togglesSection).findByText("请先点「设置」选择生图分组密钥"),
+    ).toBeInTheDocument();
   });
 });

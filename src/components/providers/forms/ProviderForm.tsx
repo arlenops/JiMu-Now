@@ -64,6 +64,7 @@ const ALLOWED_JIMU_CODEX_PRESET_NAMES = new Set([
   "JiMu-API",
 ]);
 
+// 静默兼容 v1.0.11 存量 api2.jimu88.com 配置，防止老用户打开编辑表单时校验报错
 export function isAllowedJimuBaseUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl.trim());
@@ -1968,7 +1969,7 @@ function ProviderFormFull({
             );
           } else if (!isAllowedJimuBaseUrl(codexBaseUrl)) {
             issues.push(
-              "仅支持 JiMu-API 中转站地址 (https://api.jimu88.com/v1 或 https://api2.jimu88.com/v1)",
+              "仅支持 JiMu-API 中转站地址 (https://api.jimu88.com/v1)",
             );
           }
         }

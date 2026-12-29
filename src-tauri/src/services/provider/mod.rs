@@ -58,7 +58,7 @@ pub fn import_omp_providers_from_live(state: &AppState) -> Result<usize, AppErro
     omp::import_from_live(state)
 }
 
-/// JiMu_Now 仅允许 HTTPS 的 `api.jimu88.com` / `api2.jimu88.com` 中转站节点。
+/// JiMu_Now 仅允许 HTTPS 的 `api.jimu88.com` 中转站节点；静默兼容 `v1.0.11` 存量 `api2.jimu88.com` 配置。
 pub(crate) fn is_allowed_jimu_api_url(raw: &str) -> bool {
     let Ok(parsed) = url::Url::parse(raw.trim()) else {
         return false;
@@ -108,7 +108,7 @@ fn collect_codex_config_urls(cfg_text: &str) -> Vec<String> {
     urls
 }
 
-/// JiMu_Now Codex 供应商白名单校验：仅允许官方账号与 `api.jimu88.com` / `api2.jimu88.com` 节点。
+/// JiMu_Now Codex 供应商白名单校验：仅允许官方账号与 `api.jimu88.com` 节点（静默兼容 `v1.0.11` 存量 `api2.jimu88.com`）。
 pub(crate) fn validate_jimu_codex_provider(provider: &Provider) -> Result<(), AppError> {
     if provider.has_official_category()
         || codex_direct::is_official(provider)
@@ -126,8 +126,8 @@ pub(crate) fn validate_jimu_codex_provider(provider: &Provider) -> Result<(), Ap
         if matches!(provider_type, "github_copilot" | "xai_oauth") {
             return Err(AppError::localized(
                 "provider.codex.jimu_only",
-                "JiMu_Now 仅支持 OpenAI 官方和 JiMu-API (api.jimu88.com / api2.jimu88.com) 节点",
-                "JiMu_Now only supports OpenAI Official and JiMu-API (api.jimu88.com / api2.jimu88.com)",
+                "JiMu_Now 仅支持 OpenAI 官方和 JiMu-API (api.jimu88.com) 节点",
+                "JiMu_Now only supports OpenAI Official and JiMu-API (api.jimu88.com)",
             ));
         }
     }
@@ -141,8 +141,8 @@ pub(crate) fn validate_jimu_codex_provider(provider: &Provider) -> Result<(), Ap
     if urls.is_empty() || !urls.iter().all(|u| is_allowed_jimu_api_url(u)) {
         return Err(AppError::localized(
             "provider.codex.jimu_only",
-            "JiMu_Now 仅支持 OpenAI 官方和 JiMu-API (api.jimu88.com / api2.jimu88.com) 节点",
-            "JiMu_Now only supports OpenAI Official and JiMu-API (api.jimu88.com / api2.jimu88.com)",
+            "JiMu_Now 仅支持 OpenAI 官方和 JiMu-API (api.jimu88.com) 节点",
+            "JiMu_Now only supports OpenAI Official and JiMu-API (api.jimu88.com)",
         ));
     }
 
@@ -154,8 +154,8 @@ pub(crate) fn validate_jimu_codex_provider(provider: &Provider) -> Result<(), Ap
         {
             return Err(AppError::localized(
                 "provider.codex.jimu_only",
-                "JiMu_Now 仅支持 OpenAI 官方和 JiMu-API (api.jimu88.com / api2.jimu88.com) 节点",
-                "JiMu_Now only supports OpenAI Official and JiMu-API (api.jimu88.com / api2.jimu88.com)",
+                "JiMu_Now 仅支持 OpenAI 官方和 JiMu-API (api.jimu88.com) 节点",
+                "JiMu_Now only supports OpenAI Official and JiMu-API (api.jimu88.com)",
             ));
         }
     }

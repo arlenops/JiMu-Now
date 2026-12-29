@@ -278,7 +278,7 @@ export function CodexImageMcpConfigDialog({
 
               {!jimuStatus?.loggedIn ? (
                 <div className="rounded-lg border border-border bg-surface px-3.5 py-3 text-[12.5px] leading-[1.6] text-fg-2">
-                  当前尚未登录 JiMu-API 账号。请先在首页「JiMu-API 中转站」登录账号，再点击右上角「刷新密钥」即可选择生图分组密钥。
+                  当前尚未登录 JiMu-API 账号。请先在首页登录 JiMu 账号，再点击右上角「刷新密钥」即可选择生图分组密钥。
                 </div>
               ) : (
                 <>

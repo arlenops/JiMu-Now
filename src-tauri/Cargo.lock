@@ -2708,7 +2708,7 @@ dependencies = [
 
 [[package]]
 name = "jimu-now"
-version = "1.0.11"
+version = "1.0.12"
 dependencies = [
  "aho-corasick",
  "anyhow",

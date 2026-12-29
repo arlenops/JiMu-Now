@@ -183,7 +183,14 @@ export function CodexEnhancementsSection() {
       />
       <EnhancementCard
         title="AI 生图"
-        description="在对话里直接画图"
+        description={
+          imageEnabled &&
+          imageConfig &&
+          !imageConfig.hasApiKey &&
+          imageConfig.jimuKeyId == null
+            ? "请先点「设置」选择生图分组密钥"
+            : "在对话里直接画图"
+        }
         descriptionTitle={formatImageSourceSummary(imageConfig)}
         enabled={imageEnabled}
         pending={isTogglingImage}

@@ -1,0 +1,26 @@
+{
+  "version": "1.0.12",
+  "items": [
+    {
+      "type": "improve",
+      "zh": "首页主按钮按进度引导，简化新手上手步骤",
+      "zh-TW": "首頁主按鈕按進度引導，簡化新手上手步驟",
+      "ja": "ホームの主ボタンを状況別ガイド化し初期設定を簡素化",
+      "en": "Guided Hero primary button streamlines onboarding steps from install to launch"
+    },
+    {
+      "type": "improve",
+      "zh": "移除大图专线卡片，官方账号切换移入更多菜单",
+      "zh-TW": "移除大圖專線卡片，官方帳號切換移入更多選單",
+      "ja": "専用回線カードを廃止し公式アカウント切替をメニューへ集約",
+      "en": "Removed api2 route cards and moved OpenAI Official switch into the overflow menu"
+    },
+    {
+      "type": "improve",
+      "zh": "模型下拉新增推荐标识并优化上下文与生图提示",
+      "zh-TW": "模型下拉新增推薦標示並最佳化上下文與生圖提示",
+      "ja": "モデル選択に推奨バッジと分かりやすい説明・画像設定案内を追加",
+      "en": "Added Recommended badge in model picker and clearer image-key setup hints"
+    }
+  ]
+}

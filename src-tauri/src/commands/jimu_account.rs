@@ -116,10 +116,9 @@ pub async fn jimu_account_upsert_provider(
     state: State<'_, AppState>,
     #[allow(non_snake_case)] keyId: i64,
     model: Option<String>,
-    #[allow(non_snake_case)] baseUrl: Option<String>,
 ) -> Result<Provider, String> {
     manager
-        .upsert_codex_provider(state.inner(), keyId, model, baseUrl)
+        .upsert_codex_provider(state.inner(), keyId, model)
         .await
         .map_err(|e| e.to_string())
 }

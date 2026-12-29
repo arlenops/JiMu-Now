@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeftRight,
   Check,
   ChevronDown,
   Cpu,
   Download,
-  Images,
   KeyRound,
   Loader2,
+  LogIn,
   LogOut,
   MoreHorizontal,
   Pencil,
@@ -15,7 +16,6 @@ import {
   RotateCw,
   SlidersHorizontal,
   Terminal,
-  Zap,
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
@@ -24,8 +24,6 @@ import type { AppMode } from "@/types/proxy";
 import type { UsageRangeSelection } from "@/types/usage";
 import {
   jimuAccountApi,
-  JIMU_LARGE_TRAFFIC_CODEX_BASE_URL,
-  JIMU_PRIMARY_CODEX_BASE_URL,
   providersApi,
   type AppId,
   type JimuAccountStatus,
@@ -79,6 +77,7 @@ import {
   getCompactReasoningSummary,
   useCodexFetchedModels,
   useCodexModelQuickState,
+  type SelectableModel,
 } from "@/components/providers/CodexInlineModelList";
 import {
   openChatGptDownloadPage,
@@ -94,6 +93,7 @@ const TODAY_USAGE_RANGE: UsageRangeSelection = { preset: "today" };
 
 type WorkbenchLine = "jimu" | "openai";
 
+// 静默兼容 v1.0.11 存量 api2.jimu88.com 配置，防止老用户升级后丢失 JiMu 供应商识别
 function isJimuEndpoint(url?: string): boolean {
   if (!url) return false;
   try {
@@ -108,17 +108,18 @@ function isJimuEndpoint(url?: string): boolean {
   }
 }
 
-function normalizeJimuNodeBaseUrl(url?: string): string {
-  if (!url) return JIMU_PRIMARY_CODEX_BASE_URL;
-  try {
-    const parsed = new URL(url.trim());
-    if (parsed.hostname.toLowerCase() === "api2.jimu88.com") {
-      return JIMU_LARGE_TRAFFIC_CODEX_BASE_URL;
-    }
-  } catch {
-    // fallback to primary
-  }
-  return JIMU_PRIMARY_CODEX_BASE_URL;
+function pickRecommendedModelId(models: SelectableModel[]): string | null {
+  if (models.length === 0) return null;
+  const exact = models.find(
+    (item) => item.model.trim().toLowerCase() === "gpt-5.4",
+  );
+  if (exact) return exact.model;
+  const primary = models.find((item) => {
+    const id = item.model.trim().toLowerCase();
+    if (id.includes("mini") || id.includes("spark")) return false;
+    return /^gpt-6|^gpt-5.*codex|^gpt-5/.test(id);
+  });
+  return (primary ?? models[0]).model;
 }
 
 function sortGroupsForCreate(groups: JimuGroup[]): JimuGroup[] {
@@ -289,25 +290,11 @@ export function CodexDualWorkbench({
     retry: 1,
   });
 
+  const setupSectionRef = useRef<HTMLElement | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [isCreatingKey, setIsCreatingKey] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
-  const [isSwitchingNode, setIsSwitchingNode] = useState(false);
   const [selectedKeyId, setSelectedKeyId] = useState<number | null>(null);
-  const activeJimuBaseUrl = useMemo(
-    () =>
-      normalizeJimuNodeBaseUrl(
-        jimuProvider
-          ? extractProviderBaseUrl(jimuProvider.settingsConfig)
-          : undefined,
-      ),
-    [jimuProvider],
-  );
-  const [preferredJimuBaseUrl, setPreferredJimuBaseUrl] =
-    useState<string>(activeJimuBaseUrl);
-  useEffect(() => {
-    setPreferredJimuBaseUrl(activeJimuBaseUrl);
-  }, [activeJimuBaseUrl]);
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
   const [keyPopoverOpen, setKeyPopoverOpen] = useState(false);
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
@@ -381,14 +368,9 @@ export function CodexDualWorkbench({
 
   const applyKeyAndActivate = async (
     keyId: number,
-    baseUrlOverride?: string,
     successToast?: string,
   ) => {
-    const saved = await jimuAccountApi.upsertProvider(
-      keyId,
-      undefined,
-      baseUrlOverride,
-    );
+    const saved = await jimuAccountApi.upsertProvider(keyId);
     await invalidateJimuAndProviders();
     if (activeDirectId !== saved.id) {
       await Promise.resolve(onSwitch(saved));
@@ -458,7 +440,7 @@ export function CodexDualWorkbench({
       );
       setSelectedKeyId(created.id);
       if (andApply) {
-        await applyKeyAndActivate(created.id, preferredJimuBaseUrl);
+        await applyKeyAndActivate(created.id);
       } else {
         await queryClient.invalidateQueries({
           queryKey: ["jimu-account-status"],
@@ -480,44 +462,15 @@ export function CodexDualWorkbench({
 
   const handleApplyKeyById = async (
     keyId: number,
-    baseUrlOverride?: string,
     successToast?: string,
   ) => {
     setIsApplying(true);
     try {
-      await applyKeyAndActivate(keyId, baseUrlOverride, successToast);
+      await applyKeyAndActivate(keyId, successToast);
     } catch (err) {
       toast.error(extractErrorMessage(err) || "应用 JiMu 密钥失败");
     } finally {
       setIsApplying(false);
-    }
-  };
-
-  const handleSelectJimuNode = async (targetBaseUrl: string) => {
-    if (targetBaseUrl === preferredJimuBaseUrl && isJimuActive) {
-      return;
-    }
-    const prevBaseUrl = preferredJimuBaseUrl;
-    setPreferredJimuBaseUrl(targetBaseUrl);
-    if (effectiveKeyId == null) {
-      return;
-    }
-    setIsSwitchingNode(true);
-    try {
-      const label =
-        targetBaseUrl === JIMU_LARGE_TRAFFIC_CODEX_BASE_URL
-          ? "大图 / 批量专线（api2.jimu88.com）"
-          : "常规极速线路（api.jimu88.com）";
-      await applyKeyAndActivate(
-        effectiveKeyId,
-        targetBaseUrl,
-        `已切换至「${label}」`,
-      );
-    } catch (err) {
-      setPreferredJimuBaseUrl(prevBaseUrl);
-      toast.error(extractErrorMessage(err) || "切换 JiMu 节点失败");
-    } finally {
-      setIsSwitchingNode(false);
     }
   };
 
@@ -555,26 +508,43 @@ export function CodexDualWorkbench({
       return;
     }
 
+    // 切回 JiMu 时仅恢复用户此前已应用过的配置，绝不自动选中或应用新密钥
     if (
       !isJimuActive &&
       Boolean(jimuStatus?.loggedIn && jimuStatus.user) &&
-      effectiveKeyId != null
+      jimuProvider &&
+      jimuStatus?.appliedKeyId != null
     ) {
-      if (jimuProvider && jimuStatus?.appliedKeyId === effectiveKeyId) {
-        await Promise.resolve(onSwitch(jimuProvider));
-        if (running) {
-          setEnhancementsDirty(true);
-        }
-      } else {
-        await handleApplyKeyById(effectiveKeyId);
+      await Promise.resolve(onSwitch(jimuProvider));
+      if (running) {
+        setEnhancementsDirty(true);
       }
     }
+  };
+
+  const focusAuthSection = () => {
+    setupSectionRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+    const input = document.querySelector<HTMLInputElement>(
+      "#jimu-login-email, #jimu-register-email",
+    );
+    input?.focus();
+  };
+
+  const focusKeyPicker = () => {
+    setupSectionRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+    setKeyPopoverOpen(true);
   };
 
   const handleRedetectDesktop = async () => {
     const res = await refetchDesktopStatus();
     if (!res.data?.installed) {
-      toast.info("暂未检测到 ChatGPT 客户端，请先完成安装", {
+      toast.info("暂未检测到 Codex 客户端，请先完成安装", {
         closeButton: true,
       });
     }
@@ -608,38 +578,93 @@ export function CodexDualWorkbench({
     isJimuActive &&
     (isSelectedKeyCurrentlyApplied || Boolean(jimuStatus?.appliedKeyId));
 
+  const recommendedModelId = useMemo(
+    () => pickRecommendedModelId(selectableModels),
+    [selectableModels],
+  );
   const activeModelDisplay =
     activeModel?.displayName?.trim() || activeModel?.model || "";
-  const heroTitle = notInstalled
-    ? "先装好 ChatGPT"
+
+  type HeroStage =
+    | "not_installed"
+    | "running"
+    | "need_login"
+    | "need_create_key"
+    | "need_select_key"
+    | "need_enable_official"
+    | "ready";
+
+  const heroStage: HeroStage = notInstalled
+    ? "not_installed"
     : running
-      ? "Codex 正在运行"
-      : "一切就绪，可以开始了";
-  const isLargeTrafficNode =
-    preferredJimuBaseUrl === JIMU_LARGE_TRAFFIC_CODEX_BASE_URL;
-  const heroSub = notInstalled
-    ? "Codex 运行在 ChatGPT 桌面版里，装好就能一键启动"
-    : selectedLine === "openai"
-      ? "正在使用 OpenAI 官方线路"
-      : `正在使用 JiMu-API ${isLargeTrafficNode ? "大图专线" : "极速线路"}${activeModelDisplay ? ` · ${activeModelDisplay}` : ""}`;
+      ? "running"
+      : selectedLine === "jimu" && !isJimuLoading && !isLoggedIn
+        ? "need_login"
+        : selectedLine === "jimu" && isLoggedIn && !isJimuKeyReady
+          ? usableKeys.length === 0
+            ? "need_create_key"
+            : "need_select_key"
+          : selectedLine === "openai" && officialProvider && !isOfficialActive
+            ? "need_enable_official"
+            : "ready";
+
+  const jimuSubText = activeModelDisplay
+    ? `已连接 JiMu-API · ${activeModelDisplay}`
+    : "已连接 JiMu-API";
+
+  const heroTitle =
+    heroStage === "not_installed"
+      ? "先安装 Codex 客户端"
+      : heroStage === "running"
+        ? "Codex 正在运行"
+        : heroStage === "need_login"
+          ? "先登录 JiMu 账号"
+          : heroStage === "need_create_key"
+            ? "新建一个 API 密钥"
+            : heroStage === "need_select_key"
+              ? "选择要使用的 API 密钥"
+              : heroStage === "need_enable_official"
+                ? "启用 OpenAI 官方账号"
+                : "一切就绪，可以开始了";
+
+  const heroSub =
+    heroStage === "not_installed"
+      ? "安装官方桌面客户端后，即可在这里一键启动"
+      : heroStage === "running"
+        ? selectedLine === "openai"
+          ? "正在使用 OpenAI 官方账号"
+          : jimuSubText
+        : heroStage === "need_login"
+          ? "登录或注册后，选择 API 密钥即可启动 Codex"
+          : heroStage === "need_create_key"
+            ? "按分组创建并应用密钥后，即可一键启动 Codex"
+            : heroStage === "need_select_key"
+              ? "选好对应分组的密钥后，即可一键启动 Codex"
+              : heroStage === "need_enable_official"
+                ? "使用你自己的 ChatGPT Plus / Pro 账号直连"
+                : selectedLine === "openai"
+                  ? defaultOauthAccount
+                    ? `当前使用 OpenAI 官方 · ${defaultOauthAccount.login}`
+                    : "当前使用 OpenAI 官方账号"
+                  : jimuSubText;
 
   const steps =
     selectedLine === "openai"
       ? [
-          { done: installed, label: installed ? "已安装 ChatGPT" : "安装 ChatGPT" },
-          {
-            done: oauthAccounts.length > 0,
-            label: oauthAccounts.length > 0 ? "已登录 ChatGPT" : "使用 ChatGPT 账号",
-          },
+          { done: installed, label: installed ? "客户端已安装" : "安装客户端" },
           {
             done: isOfficialActive,
-            label: isOfficialActive ? "官方线路已生效" : "切换官方线路",
+            label: isOfficialActive ? "官方模式已启用" : "启用官方模式",
+          },
+          {
+            done: oauthAccounts.length > 0,
+            label: oauthAccounts.length > 0 ? "官方账号已托管" : "登录官方账号",
           },
         ]
       : [
-          { done: installed, label: installed ? "已安装 ChatGPT" : "安装 ChatGPT" },
-          { done: isLoggedIn, label: isLoggedIn ? "已登录 JiMu-API" : "登录 JiMu-API" },
-          { done: isJimuKeyReady, label: isJimuKeyReady ? "密钥已生效" : "配置 API 密钥" },
+          { done: installed, label: installed ? "客户端已安装" : "安装客户端" },
+          { done: isLoggedIn, label: isLoggedIn ? "账号已登录" : "登录账号" },
+          { done: isJimuKeyReady, label: isJimuKeyReady ? "密钥已就绪" : "选择密钥" },
         ];
 
   return (
@@ -661,7 +686,7 @@ export function CodexDualWorkbench({
         <p className="m-0 text-[14px] text-fg-3">{heroSub}</p>
 
         <div className="mt-4 flex flex-wrap justify-center gap-2">
-          {notInstalled ? (
+          {heroStage === "not_installed" ? (
             <>
               <Button
                 type="button"
@@ -669,7 +694,7 @@ export function CodexDualWorkbench({
                 className="h-12 gap-2.5 rounded-[12px] bg-inverse px-7 text-[15px] font-semibold text-inverse-fg shadow-[0_8px_20px_-10px_rgba(24,24,27,0.6)] hover:bg-inverse-hover"
               >
                 <Download className="h-[17px] w-[17px]" strokeWidth={2.4} />
-                下载 ChatGPT
+                下载客户端
               </Button>
               <Button
                 type="button"
@@ -684,7 +709,7 @@ export function CodexDualWorkbench({
                 我已安装
               </Button>
             </>
-          ) : running ? (
+          ) : heroStage === "running" ? (
             <>
               <Button
                 type="button"
@@ -713,6 +738,44 @@ export function CodexDualWorkbench({
                 停止
               </Button>
             </>
+          ) : heroStage === "need_login" ? (
+            <Button
+              type="button"
+              onClick={focusAuthSection}
+              className="h-12 gap-2.5 rounded-[12px] bg-inverse px-7 text-[15px] font-semibold text-inverse-fg shadow-[0_8px_20px_-10px_rgba(24,24,27,0.6)] hover:bg-inverse-hover"
+            >
+              <LogIn className="h-[17px] w-[17px]" strokeWidth={2.2} />
+              登录 / 注册账号
+            </Button>
+          ) : heroStage === "need_create_key" ? (
+            <Button
+              type="button"
+              disabled={isCreatingKey || isApplying}
+              onClick={openCreateKeyDialog}
+              className="h-12 gap-2.5 rounded-[12px] bg-inverse px-7 text-[15px] font-semibold text-inverse-fg shadow-[0_8px_20px_-10px_rgba(24,24,27,0.6)] hover:bg-inverse-hover"
+            >
+              <Plus className="h-[17px] w-[17px]" strokeWidth={2.4} />
+              新建 API 密钥
+            </Button>
+          ) : heroStage === "need_select_key" ? (
+            <Button
+              type="button"
+              disabled={isApplying || isCreatingKey}
+              onClick={focusKeyPicker}
+              className="h-12 gap-2.5 rounded-[12px] bg-inverse px-7 text-[15px] font-semibold text-inverse-fg shadow-[0_8px_20px_-10px_rgba(24,24,27,0.6)] hover:bg-inverse-hover"
+            >
+              <KeyRound className="h-[17px] w-[17px]" strokeWidth={2.2} />
+              去选择 API 密钥
+            </Button>
+          ) : heroStage === "need_enable_official" && officialProvider ? (
+            <Button
+              type="button"
+              onClick={() => void onSwitch(officialProvider)}
+              className="h-12 gap-2.5 rounded-[12px] bg-inverse px-7 text-[15px] font-semibold text-inverse-fg shadow-[0_8px_20px_-10px_rgba(24,24,27,0.6)] hover:bg-inverse-hover"
+            >
+              <ArrowLeftRight className="h-[17px] w-[17px]" strokeWidth={2.2} />
+              启用官方账号
+            </Button>
           ) : (
             <Button
               type="button"
@@ -783,62 +846,45 @@ export function CodexDualWorkbench({
         </div>
       )}
 
-      {/* Setup：线路分段切换、余额/充值、密钥与模型选择 */}
+      {/* Setup：单主路径 JiMu-API 设置 / 官方模式面板 */}
       <section
+        ref={setupSectionRef}
         aria-label="使用设置"
         className="flex flex-col gap-3.5 rounded-[16px] border border-border bg-surface px-[18px] py-4"
       >
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="text-[14px] font-semibold text-fg-1">线路</span>
-          <div
-            role="tablist"
-            aria-label="选择线路"
-            className="inline-flex gap-0.5 rounded-[10px] bg-subtle p-[3px]"
-          >
-            {(
-              [
-                ["jimu", "JiMu-API 中转站"],
-                ["openai", "OpenAI 官方"],
-              ] as const
-            ).map(([id, label]) => {
-              const selected = selectedLine === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => void handleSelectLine(id)}
-                  className={cn(
-                    "h-[30px] rounded-[8px] px-3.5 text-[13px] font-semibold transition-colors",
-                    selected
-                      ? "bg-surface text-fg-1 shadow-[0_1px_2px_rgba(24,24,27,0.12)]"
-                      : "bg-transparent text-fg-2 hover:text-fg-1",
-                  )}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
+        {selectedLine === "jimu" ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="min-w-0 flex-1 leading-[1.3]">
+              <h2 className="m-0 text-[14px] font-semibold text-fg-1">
+                JiMu-API
+              </h2>
+              <p className="m-0 mt-0.5 truncate text-[12px] text-fg-3">
+                {isLoggedIn && jimuStatus?.user
+                  ? jimuStatus.user.email || jimuStatus.user.username
+                  : "登录账号后选择 API 密钥即可开始"}
+              </p>
+            </div>
 
-          {selectedLine === "jimu" && isLoggedIn && jimuStatus?.user && (
             <div className="ms-auto flex items-center gap-2.5">
-              <div className="text-right leading-[1.25]">
-                <span className="block text-[11.5px] text-fg-3">
-                  余额 · 今日 {todayCostDisplay}
-                </span>
-                <span className="text-[16px] font-bold tabular-nums text-fg-1">
-                  {formatUsdBalance(jimuStatus.user.balance)}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setRechargeDialogOpen(true)}
-                className="flex h-8 items-center rounded-[8px] bg-subtle px-3 text-[13px] font-semibold text-fg-1 transition-colors hover:bg-selected"
-              >
-                充值
-              </button>
+              {isLoggedIn && jimuStatus?.user && (
+                <>
+                  <div className="text-right leading-[1.25]">
+                    <span className="block text-[11.5px] text-fg-3">
+                      余额 · 今日 {todayCostDisplay}
+                    </span>
+                    <span className="text-[16px] font-bold tabular-nums text-fg-1">
+                      {formatUsdBalance(jimuStatus.user.balance)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRechargeDialogOpen(true)}
+                    className="flex h-8 items-center rounded-[8px] bg-subtle px-3 text-[13px] font-semibold text-fg-1 transition-colors hover:bg-selected"
+                  >
+                    充值
+                  </button>
+                </>
+              )}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
@@ -849,129 +895,101 @@ export function CodexDualWorkbench({
                     <MoreHorizontal className="h-4 w-4" />
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-[200px]">
-                  <DropdownMenuLabel className="truncate font-normal text-fg-2">
-                    {jimuStatus.user.email || jimuStatus.user.username}
-                  </DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    disabled={isJimuFetching}
-                    onSelect={() => void refetchJimuStatus()}
-                  >
-                    <RotateCw
-                      className={cn(
-                        "mr-2 h-3.5 w-3.5",
-                        isJimuFetching && "animate-spin",
-                      )}
-                    />
-                    刷新余额与密钥
-                  </DropdownMenuItem>
-                  {jimuProvider && isJimuActive && onOpenTerminal && (
-                    <DropdownMenuItem onSelect={() => onOpenTerminal(jimuProvider)}>
-                      <Terminal className="mr-2 h-3.5 w-3.5" />
-                      在终端中打开
+                <DropdownMenuContent align="end" className="min-w-[210px]">
+                  {isLoggedIn && jimuStatus?.user && (
+                    <>
+                      <DropdownMenuLabel className="truncate font-normal text-fg-2">
+                        {jimuStatus.user.email || jimuStatus.user.username}
+                      </DropdownMenuLabel>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        disabled={isJimuFetching}
+                        onSelect={() => void refetchJimuStatus()}
+                      >
+                        <RotateCw
+                          className={cn(
+                            "mr-2 h-3.5 w-3.5",
+                            isJimuFetching && "animate-spin",
+                          )}
+                        />
+                        刷新余额与密钥
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                  {officialProvider && (
+                    <DropdownMenuItem
+                      onSelect={() => void handleSelectLine("openai")}
+                    >
+                      <ArrowLeftRight className="mr-2 h-3.5 w-3.5" />
+                      切换到 OpenAI 官方账号
                     </DropdownMenuItem>
                   )}
                   {jimuProvider && (
-                    <DropdownMenuItem onSelect={() => onEdit(jimuProvider)}>
-                      <Pencil className="mr-2 h-3.5 w-3.5" />
-                      编辑高级配置
-                    </DropdownMenuItem>
+                    <>
+                      {(isLoggedIn || Boolean(officialProvider)) && (
+                        <DropdownMenuSeparator />
+                      )}
+                      {isJimuActive && onOpenTerminal && (
+                        <DropdownMenuItem
+                          onSelect={() => onOpenTerminal(jimuProvider)}
+                        >
+                          <Terminal className="mr-2 h-3.5 w-3.5" />
+                          在终端中打开
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem onSelect={() => onEdit(jimuProvider)}>
+                        <Pencil className="mr-2 h-3.5 w-3.5" />
+                        编辑高级配置
+                      </DropdownMenuItem>
+                    </>
                   )}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    disabled={isLoggingOut}
-                    onSelect={() => void handleLogout()}
-                    className="text-danger-text focus:text-danger-text"
-                  >
-                    {isLoggingOut ? (
-                      <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <LogOut className="mr-2 h-3.5 w-3.5" />
-                    )}
-                    退出登录
-                  </DropdownMenuItem>
+                  {isLoggedIn && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        disabled={isLoggingOut}
+                        onSelect={() => void handleLogout()}
+                        className="text-danger-text focus:text-danger-text"
+                      >
+                        {isLoggingOut ? (
+                          <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <LogOut className="mr-2 h-3.5 w-3.5" />
+                        )}
+                        退出登录
+                      </DropdownMenuItem>
+                    </>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="min-w-0 flex-1 leading-[1.3]">
+              <h2 className="m-0 text-[14px] font-semibold text-fg-1">
+                OpenAI 官方账号
+              </h2>
+              <p className="m-0 mt-0.5 truncate text-[12px] text-fg-3">
+                Plus / Pro 官方直连，无需 API 密钥
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void handleSelectLine("jimu")}
+              className="h-8 gap-1.5 rounded-[8px] border-border bg-surface px-3 text-[12.5px] font-semibold text-fg-1 hover:bg-subtle"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              切回 JiMu-API
+            </Button>
+          </div>
+        )}
 
         {selectedLine === "jimu" ? (
           isLoggedIn && jimuStatus?.user ? (
             <>
-              <div className="space-y-1.5">
-                <div
-                  role="radiogroup"
-                  aria-label="JiMu 中转线路节点"
-                  className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
-                >
-                  {(
-                    [
-                      {
-                        url: JIMU_PRIMARY_CODEX_BASE_URL,
-                        title: "常规极速线路",
-                        host: "api.jimu88.com",
-                        desc: "低延迟直连，适合日常编程与普通对话（单次 ≤ 25MB）",
-                        Icon: Zap,
-                      },
-                      {
-                        url: JIMU_LARGE_TRAFFIC_CODEX_BASE_URL,
-                        title: "大图 / 批量专线",
-                        host: "api2.jimu88.com",
-                        desc: "Cloudflare 不限流，单次支持 100MB，适合批量修图与多图长对话（首字 < 100s）",
-                        Icon: Images,
-                      },
-                    ] as const
-                  ).map(({ url, title, host, desc, Icon }) => {
-                    const active = preferredJimuBaseUrl === url;
-                    return (
-                      <button
-                        key={url}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        disabled={isSwitchingNode || isApplying || isCreatingKey}
-                        onClick={() => void handleSelectJimuNode(url)}
-                        className={cn(
-                          "flex items-start gap-2.5 rounded-[11px] border px-3 py-2.5 text-left transition-colors disabled:opacity-60",
-                          active
-                            ? "border-[#10B981]/60 bg-[#ECFDF5]/60 dark:border-emerald-700/80 dark:bg-emerald-950/35"
-                            : "border-border bg-subtle/40 hover:bg-subtle",
-                        )}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]",
-                            active
-                              ? "bg-[#10B981] text-white"
-                              : "border border-border/60 bg-surface text-fg-2",
-                          )}
-                        >
-                          <Icon className="h-[15px] w-[15px]" strokeWidth={2.2} />
-                        </span>
-                        <span className="min-w-0 flex-1 leading-[1.35]">
-                          <span className="flex items-center justify-between gap-2">
-                            <span className="truncate text-[13px] font-semibold text-fg-1">
-                              {title}
-                            </span>
-                            <span className="shrink-0 font-mono text-[10.5px] text-fg-3">
-                              {host}
-                            </span>
-                          </span>
-                          <span className="mt-0.5 block text-[11.5px] leading-[1.4] text-fg-3">
-                            {desc}
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="m-0 px-0.5 text-[11.5px] leading-[1.45] text-fg-3">
-                  遇到 413（请求体超 25MB）或 429（高流量分流提醒）时，直接切换至「大图 / 批量专线」即可。
-                </p>
-              </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {/* 左侧：API 密钥选择器 */}
                 <Popover open={keyPopoverOpen} onOpenChange={setKeyPopoverOpen}>
@@ -981,7 +999,12 @@ export function CodexDualWorkbench({
                       aria-haspopup="listbox"
                       aria-label="选择 API 密钥"
                       disabled={isApplying || isCreatingKey}
-                      className="flex h-[46px] min-w-0 items-center gap-2.5 rounded-[11px] border border-border bg-surface px-3 text-left text-fg-1 transition-colors hover:bg-subtle disabled:opacity-60"
+                      className={cn(
+                        "flex h-[46px] min-w-0 items-center gap-2.5 rounded-[11px] border bg-surface px-3 text-left text-fg-1 transition-colors hover:bg-subtle disabled:opacity-60",
+                        usableKeys.length > 0 && !isJimuKeyReady
+                          ? "border-amber-300/80 dark:border-amber-700/70"
+                          : "border-border",
+                      )}
                     >
                       <span
                         aria-hidden="true"
@@ -992,7 +1015,9 @@ export function CodexDualWorkbench({
                       <span className="min-w-0 flex-1 leading-[1.25]">
                         <span className="block truncate text-[11.5px] text-fg-3">
                           {usableKeys.length > 0
-                            ? `密钥 · ${usableKeys.length} 个可用`
+                            ? !isJimuKeyReady
+                              ? `密钥 · ${usableKeys.length} 个可用（待应用）`
+                              : `密钥 · ${usableKeys.length} 个可用`
                             : "密钥 · 暂无可用"}
                         </span>
                         <span className="flex min-w-0 items-center gap-1.5 text-[13.5px] font-semibold text-fg-1">
@@ -1046,17 +1071,18 @@ export function CodexDualWorkbench({
                         className="max-h-[240px] space-y-0.5 overflow-y-auto p-1.5"
                       >
                         {usableKeys.map((item) => {
-                          const selected = item.id === effectiveKeyId;
+                          const isApplied =
+                            isJimuActive && jimuStatus?.appliedKeyId === item.id;
                           return (
                             <button
                               key={item.id}
                               type="button"
                               role="option"
-                              aria-selected={selected}
+                              aria-selected={isApplied}
                               onClick={() => void handlePickKey(item.id)}
                               className={cn(
                                 "flex w-full items-center gap-2 rounded-[9px] px-2.5 py-2 text-left transition-colors",
-                                selected
+                                isApplied
                                   ? "bg-subtle text-fg-1"
                                   : "text-fg-2 hover:bg-subtle hover:text-fg-1",
                               )}
@@ -1081,7 +1107,7 @@ export function CodexDualWorkbench({
                                   {item.keyMasked}
                                 </div>
                               </div>
-                              {selected && (
+                              {isApplied && (
                                 <Check className="h-4 w-4 shrink-0 text-[#10B981]" />
                               )}
                             </button>
@@ -1179,6 +1205,7 @@ export function CodexDualWorkbench({
                       >
                         {selectableModels.map((item) => {
                           const selected = item.model === activeModelId;
+                          const isRecommended = item.model === recommendedModelId;
                           const title = item.displayName?.trim() || item.model;
                           const contextLabel = formatContextCompact(
                             item.contextWindow,
@@ -1205,14 +1232,19 @@ export function CodexDualWorkbench({
                                   <span className="truncate text-[13px] font-semibold text-fg-1">
                                     {title}
                                   </span>
+                                  {isRecommended && (
+                                    <span className="rounded bg-[#ECFDF5] px-1.5 py-[1px] text-[11px] font-medium text-[#059669] dark:bg-emerald-950/70 dark:text-emerald-300">
+                                      推荐
+                                    </span>
+                                  )}
                                   {contextLabel !== "—" && (
                                     <span className="rounded bg-selected px-1.5 py-[1px] font-mono text-[11px] tabular-nums text-fg-2">
-                                      {contextLabel}
+                                      {contextLabel} 上下文
                                     </span>
                                   )}
                                   {reasoningLabel && (
                                     <span className="rounded bg-selected px-1.5 py-[1px] text-[11px] text-fg-2">
-                                      {reasoningLabel}
+                                      深度思考
                                     </span>
                                   )}
                                 </div>

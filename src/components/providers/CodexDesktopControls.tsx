@@ -232,7 +232,7 @@ export function CodexDesktopHeaderActions() {
         className="gap-1.5 rounded-[10px] bg-inverse px-3.5 text-[13px] font-semibold text-inverse-fg hover:bg-inverse-hover"
       >
         <Download className="h-3.5 w-3.5" strokeWidth={2.3} />
-        下载 ChatGPT
+        下载客户端
       </Button>
     );
   }
